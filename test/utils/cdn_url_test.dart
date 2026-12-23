@@ -16,31 +16,54 @@ void main() {
     VideoUtils.disableAudioCDN = false;
   });
 
-  test('Akamai selects its signed backup without changing any bytes', () {
-    expect(VideoUtils.getCdnUrl([cosov, akamai]), akamai);
+  test('Akamai is avoided whatever the setting and the order', () {
+    for (final service in CDNService.values) {
+      for (final urls in [
+        [akamai, cosov],
+        [cosov, akamai],
+      ]) {
+        for (final isAudio in [false, true]) {
+          final url = VideoUtils.getCdnUrl(
+            urls,
+            defaultCDNService: service,
+            isAudio: isAudio,
+          );
+          expect(url, isNot(contains('akam')), reason: '$service $urls');
+          expect(url, contains('upsig=cosov-signature'));
+        }
+      }
+    }
   });
 
-  test('Akamai keeps a signed primary URL', () {
-    expect(VideoUtils.getCdnUrl([akamai, cosov]), akamai);
+  test('Akamai setting plays the other mirror without changing it', () {
+    expect(VideoUtils.getCdnUrl([akamai, cosov]), cosov);
+    expect(VideoUtils.getCdnUrl([mcdn, akamai, cosov]), cosov);
   });
 
-  test('Akamai finds its backup after a relay URL', () {
-    expect(VideoUtils.getCdnUrl([mcdn, cosov, akamai]), akamai);
+  test('a relay is preferred over Akamai', () {
+    final url = VideoUtils.getCdnUrl([akamai, mcdn]);
+    expect(Uri.parse(url).queryParameters['url'], mcdn);
   });
 
-  test('missing Akamai backup preserves the original primary URL', () {
-    expect(VideoUtils.getCdnUrl([cosov]), cosov);
-    expect(VideoUtils.getCdnUrl([mcdn, cosov]), mcdn);
+  test('Akamai is kept intact when there is nothing else', () {
+    for (final service in CDNService.values) {
+      expect(
+        VideoUtils.getCdnUrl([akamai], defaultCDNService: service),
+        akamai,
+      );
+    }
   });
 
-  test('Akamai selects the signed audio backup too', () {
-    expect(VideoUtils.getCdnUrl([cosov, akamai], isAudio: true), akamai);
-  });
-
-  test('disabled audio CDN still keeps the original audio mirror', () {
+  test('disabled audio CDN keeps the original audio mirror', () {
     VideoUtils.disableAudioCDN = true;
-    expect(VideoUtils.getCdnUrl([cosov, akamai], isAudio: true), cosov);
-    expect(VideoUtils.getCdnUrl([cosov, akamai]), akamai);
+    expect(
+      VideoUtils.getCdnUrl(
+        [akamai, cosov],
+        defaultCDNService: CDNService.ali,
+        isAudio: true,
+      ),
+      cosov,
+    );
   });
 
   test('base and backup selection retain their existing behavior', () {
@@ -72,7 +95,7 @@ void main() {
   test('Akamai hostname must match exactly', () {
     const lookalike =
         'https://upos-hz-mirrorakam.akamaized.net.example.com/video.m4s';
-    expect(VideoUtils.getCdnUrl([cosov, lookalike, akamai]), akamai);
-    expect(VideoUtils.getCdnUrl([cosov, lookalike]), cosov);
+    expect(VideoUtils.getCdnUrl([lookalike]), lookalike);
+    expect(VideoUtils.getCdnUrl([lookalike, cosov]), cosov);
   });
 }

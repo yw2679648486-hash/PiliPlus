@@ -20,7 +20,7 @@ enum CDNService {
   hw_08ct('08ct（华为云，融合CDN）', 'upos-sz-mirror08ct.bilivideo.com'),
   tf_hw('tf_hw（华为云）', 'upos-tf-all-hw.bilivideo.com'),
   tf_tx('tf_tx（腾讯云）', 'upos-tf-all-tx.bilivideo.com'),
-  akamai('akamai（Akamai海外）', 'upos-hz-mirrorakam.akamaized.net'),
+  akamai('akamai（Akamai海外，已失效，改用备用URL）', 'upos-hz-mirrorakam.akamaized.net'),
   aliov('aliov（阿里云海外）', 'upos-sz-mirroraliov.bilivideo.com'),
   cosov('cosov（腾讯云海外）', 'upos-sz-mirrorcosov.bilivideo.com'),
   hwov('hwov（华为云海外）', 'upos-sz-mirrorhwov.bilivideo.com'),

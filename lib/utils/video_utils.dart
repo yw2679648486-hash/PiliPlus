@@ -31,6 +31,11 @@ abstract final class VideoUtils {
     r'^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)',
   );
 
+  /// Since December 2026 Akamai answers 403 to requests without an end
+  /// (`Range: bytes=0-`), the only kind mpv and downloads send.
+  static bool _isAkamai(String url) =>
+      Uri.tryParse(url)?.host == CDNService.akamai.host;
+
   static String getCdnUrl(
     Iterable<String> urls, {
     CDNService? defaultCDNService,
@@ -38,19 +43,17 @@ abstract final class VideoUtils {
   }) {
     defaultCDNService ??= cdnService;
 
+    final usable = urls.where((url) => !_isAkamai(url));
+    // Akamai URLs have their own signature (e.g. hdnts), which other hosts
+    // reject: keep them intact, including their encoded query string.
+    if (usable.isEmpty) return urls.first;
+    urls = usable;
+
     if (defaultCDNService == CDNService.baseUrl) {
       return urls.first;
     }
-
-    if (defaultCDNService == CDNService.akamai &&
-        !(isAudio && disableAudioCDN)) {
-      // Akamai URLs have their own signature (e.g. hdnts). Replacing another
-      // CDN's host preserves the wrong signature and results in HTTP 403.
-      // Keep the API-provided URL intact, including its encoded query string.
-      return urls.firstWhere(
-        (url) => Uri.tryParse(url)?.host == CDNService.akamai.host,
-        orElse: () => urls.first,
-      );
+    if (defaultCDNService == CDNService.akamai) {
+      defaultCDNService = CDNService.backupUrl;
     }
 
     String? mcdnTf;
