@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert' show utf8, jsonDecode;
 import 'dart:io' show Platform, File;
 
+import 'package:PiliPlus/e2e_log.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/modal_bottom_sheet_layout.dart';
 import 'package:PiliPlus/common/widgets/pair.dart';
@@ -130,6 +131,8 @@ class VideoDetailController extends GetxController
 
   // 是否开始自动播放 存在多p的情况下，第二p需要为true
   final RxBool _autoPlay = Pref.autoPlayEnable.obs;
+
+  static VideoDetailController? e2e;
 
   final videoPlayerKey = GlobalKey();
   final childKey = GlobalKey<MiniScaffoldState>();
@@ -382,6 +385,7 @@ class VideoDetailController extends GetxController
   @override
   void onInit() {
     super.onInit();
+    e2e = this;
     args = Get.arguments;
     videoType = args['videoType'];
     if (videoType == VideoType.pgc) {
@@ -515,7 +519,7 @@ class VideoDetailController extends GetxController
                   );
                   if (res.isSuccess) {
                     mediaList.removeAt(index);
-                    SmartDialog.showToast('取消收藏');
+                    _e2eToast('取消收藏');
                   } else {
                     res.toast();
                   }
@@ -604,10 +608,10 @@ class VideoDetailController extends GetxController
                   try {
                     final part = ugcIntroCtr.videoDetail.value.pages![item];
                     ugcIntroCtr.onChangeEpisode(part);
-                    SmartDialog.showToast('已跳至第${item + 1}P');
+                    _e2eToast('已跳至第${item + 1}P');
                   } catch (e) {
                     if (kDebugMode) debugPrint('$e');
-                    SmartDialog.showToast('跳转失败');
+                    _e2eToast('跳转失败');
                   }
                   onRemoveItem(listData.indexOf(item), item);
                 } else if (item is SegmentModel) {
@@ -628,7 +632,7 @@ class VideoDetailController extends GetxController
   /// 发送弹幕
   Future<void> showShootDanmakuSheet() async {
     if (plPlayerController.dmState.contains(cid.value)) {
-      SmartDialog.showToast('UP主已关闭弹幕');
+      _e2eToast('UP主已关闭弹幕');
       return;
     }
     final isPlaying =
@@ -837,17 +841,17 @@ class VideoDetailController extends GetxController
         _line = line;
         videoUrl = line.url;
         _lineSwitches++;
-        SmartDialog.showToast('缓冲较慢，已换到 ${CDNService.describe(line.url)}');
+        _e2eToast('缓冲较慢，已换到 ${CDNService.describe(line.url)}');
         return _reopen(position);
       }
       if (line == null && problem != .interrupted && !_toldSlowNetwork) {
         _toldSlowNetwork = true;
-        SmartDialog.showToast('各线路都较慢，可尝试降低画质');
+        _e2eToast('各线路都较慢，可尝试降低画质');
       }
     }
     if (problem == .stuck && _reconnects < _maxReconnects) {
       _reconnects++;
-      SmartDialog.showToast('加载中断，正在重新连接');
+      _e2eToast('加载中断，正在重新连接');
       return _reopen(position);
     }
     return false;
@@ -866,7 +870,7 @@ class VideoDetailController extends GetxController
     if (isOk) {
       if (old != videoUrl) {
         _lineSwitches++;
-        SmartDialog.showToast('线路打不开，已换到 ${CDNService.describe(videoUrl!)}');
+        _e2eToast('线路打不开，已换到 ${CDNService.describe(videoUrl!)}');
       }
       return _reopen(position);
     }
@@ -1032,7 +1036,7 @@ class VideoDetailController extends GetxController
   void setLanguage(String language) {
     if (currLang.value == language) return;
     if (!isLoginVideo) {
-      SmartDialog.showToast('账号未登录');
+      _e2eToast('账号未登录');
       return;
     }
     currLang.value = language;
@@ -1153,7 +1157,7 @@ class VideoDetailController extends GetxController
       }
 
       if (data.acceptDesc?.contains('试看') == true) {
-        SmartDialog.showToast(
+        _e2eToast(
           '该视频为专属视频，仅提供试看',
           displayTime: const Duration(seconds: 3),
         );
@@ -1193,7 +1197,7 @@ class VideoDetailController extends GetxController
           await initPlayerIfNeeded(autoFullScreenFlag);
           return;
         } else {
-          SmartDialog.showToast('视频资源不存在');
+          _e2eToast('视频资源不存在');
           _autoPlay.value = false;
           videoState.value = false;
           if (plPlayerController.isFullScreen.value) {
@@ -1217,7 +1221,7 @@ class VideoDetailController extends GetxController
           !fromReset &&
           IOSDeviceState.shouldSavePower) {
         cacheVideoQa = VideoQuality.high1080.code;
-        SmartDialog.showToast(
+        _e2eToast(
           IOSDeviceState.isHot ? '手机过热，已降为1080P' : '低电量模式，已降为1080P',
         );
       }
@@ -1869,7 +1873,7 @@ class VideoDetailController extends GetxController
     if (res case Success(:final response)) {
       final first = response.durl?.firstOrNull;
       if (first == null || first.playUrls.isEmpty) {
-        SmartDialog.showToast('不支持投屏');
+        _e2eToast('不支持投屏');
         return;
       }
       final url = VideoUtils.getCdnUrl(first.playUrls);
@@ -1900,4 +1904,10 @@ class VideoDetailController extends GetxController
       res.toast();
     }
   }
+}
+
+void _e2eToast(String msg, {Duration? displayTime}) {
+  // ignore: avoid_print
+  e2eLog('E2E TOAST $msg');
+  SmartDialog.showToast(msg, displayTime: displayTime);
 }

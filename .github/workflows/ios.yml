@@ -48,26 +48,28 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 iOS
 
-      - name: Build iOS
+      - name: Build for the simulator
+        run: flutter build ios --simulator --debug -t lib/main_e2e.dart --dart-define-from-file=pili_release.json --no-pub
+
+      - name: Run
         run: |
-          flutter build ios --release --no-codesign --dart-define-from-file=pili_release.json --no-pub
-          ln -sf ./build/ios/iphoneos Payload
-          # make AltSign happy...
-          find Payload/Runner.app/Frameworks -type d -name "*.framework" -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
-          zip -r9 PiliPlus_ios_${{env.version}}.ipa Payload/Runner.app
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']][-1])")
+          xcrun simctl boot $id; xcrun simctl bootstatus $id
+          xcrun simctl install $id build/ios/iphonesimulator/Runner.app
+          b=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' build/ios/iphonesimulator/Runner.app/Info.plist)
+          mkdir -p out
+          d=$(xcrun simctl get_app_container $id $b data)
+          (xcrun simctl launch --console-pty $id $b > out/log.txt 2>&1 &)
+          for i in $(seq 1 60); do
+            sleep 5
+            [ $((i % 2)) = 0 ] && xcrun simctl io $id screenshot --type=jpeg out/$(printf %03d $i).jpg >/dev/null 2>&1
+            find $d -name e2e.txt -exec cp {} out/e2e.txt \; 2>/dev/null
+            grep -q '=== DONE\|no list' out/e2e.txt && break
+          done
+          cut -c1-400 out/e2e.txt || tail -c 6000 out/log.txt
 
-      - name: Release
-        if: ${{ github.event.inputs.tag != '' }}
-        uses: softprops/action-gh-release@v3
+      - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          tag_name: ${{ github.event.inputs.tag }}
-          name: ${{ github.event.inputs.tag }}
-          files: |
-            PiliPlus_ios_*.ipa
-
-      - name: Upload ios release
-        uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          name: iOS-release
-          path: PiliPlus_ios_*.ipa
+          name: e2e
+          path: out

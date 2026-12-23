@@ -1,5 +1,6 @@
 import 'dart:math' show max, min;
 
+import 'package:PiliPlus/e2e_log.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
@@ -294,7 +295,8 @@ abstract class BaseItem {
     codecid = json['codecid'];
   }
 
-  Iterable<String> get playUrls sync* {
+  Iterable<String> get playUrls => e2eUrls?.call(_playUrls) ?? _playUrls;
+  Iterable<String> get _playUrls sync* {
     if (baseUrl?.isNotEmpty == true) yield baseUrl!;
     if (backupUrl?.isNotEmpty == true) yield* backupUrl!;
   }
