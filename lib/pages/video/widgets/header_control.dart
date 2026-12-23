@@ -701,7 +701,7 @@ class HeaderControlState extends State<HeaderControl>
       '超分辨率：${PlPlayerController.instance?.superResolutionType.value.label}',
       if (renderSize != null)
         '渲染尺寸：${renderSize.width.toInt()}x${renderSize.height.toInt()}',
-      '视频编码：${player.getProperty('video-codec')}',
+      '视频编码：${player.getProperty('video-format')}',
       '视频帧率：${player.getProperty('container-fps')}',
       '丢帧：解码 ${player.getProperty('decoder-frame-drop-count')}，'
           '输出 ${player.getProperty('frame-drop-count')}',
