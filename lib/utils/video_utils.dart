@@ -44,9 +44,15 @@ abstract final class VideoUtils {
     defaultCDNService ??= cdnService;
 
     final usable = urls.where((url) => !_isAkamai(url));
-    // Akamai URLs have their own signature (e.g. hdnts), which other hosts
-    // reject: keep them intact, including their encoded query string.
-    if (usable.isEmpty) return urls.first;
+    if (usable.isEmpty) {
+      // They are signed for the other hosts too.
+      final host = defaultCDNService == CDNService.akamai
+          ? null
+          : defaultCDNService.host;
+      return Uri.parse(
+        urls.first,
+      ).replace(host: host ?? CDNService.cosov.host).toString();
+    }
     urls = usable;
 
     if (defaultCDNService == CDNService.baseUrl) {

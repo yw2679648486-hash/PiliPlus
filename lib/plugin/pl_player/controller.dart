@@ -59,7 +59,6 @@ import 'package:PiliPlus/utils/utils.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
-import 'package:easy_debounce/easy_throttle.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart'
     show DeviceOrientation, HapticFeedback, KeyDownEvent;
@@ -718,30 +717,83 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// Last non-zero playback position; mpv reports zero after a failed read.
   Duration _lastPosition = Duration.zero;
 
-  /// Called when the video isn't loaded fast enough.
-  Future<void> Function(Duration position, {required bool isLoading})?
-  _onStalled;
-  bool _isHandlingStall = false;
-  late final _stallDetector = StallDetector(onStalled: _handleStall);
+  /// Called when the video can't be loaded, or not fast enough. Returns whether
+  /// it was opened again.
+  Future<bool> Function(Duration position, LoadProblem problem)? _onProblem;
+  bool _isHandlingProblem = false;
+  late final _stallDetector = StallDetector(
+    onStalled: ({required isLoading}) {
+      if (_hasFailedToOpen) return;
+      _handleProblem(isLoading ? _loadingProblem() : LoadProblem.interrupted);
+    },
+  );
 
-  Future<void> _handleStall({required bool isLoading}) async {
-    final callback = _onStalled;
+  /// What was loaded when it was last checked.
+  String? _loadedUntil;
+
+  /// The last error of the player, to be shown.
+  String? lastError;
+
+  LoadProblem _loadingProblem() {
+    final loaded = _videoPlayerController?.getProperty('demuxer-cache-time');
+    final isStuck = loaded != null && loaded == _loadedUntil;
+    _loadedUntil = loaded;
+    return isStuck ? LoadProblem.stuck : LoadProblem.slow;
+  }
+
+  Future<bool> _handleProblem(LoadProblem problem) async {
+    final callback = _onProblem;
     if (callback == null ||
-        _isHandlingStall ||
+        _isHandlingProblem ||
         _processing ||
         _isPlayUrlExpired) {
-      return;
+      return false;
     }
-    _isHandlingStall = true;
+    _isHandlingProblem = true;
     try {
       final position = _videoPlayerController?.state.position ?? Duration.zero;
-      await callback(
+      return await callback(
         position > Duration.zero ? position : _lastPosition,
-        isLoading: isLoading,
+        problem,
       );
     } finally {
-      _isHandlingStall = false;
+      _isHandlingProblem = false;
     }
+  }
+
+  Timer? _failureTimer;
+  int _failures = 0;
+
+  /// The player reports errors even if it goes on loading, e.g. for connections
+  /// that it closed itself. It is only idle if the video wasn't opened.
+  bool get _hasFailedToOpen =>
+      _videoPlayerController?.getProperty('idle-active') == 'yes';
+
+  void _checkFailure() {
+    _failureTimer ??= Timer(const Duration(milliseconds: 500), () async {
+      _failureTimer = null;
+      if (_isHandlingProblem || _processing) return _checkFailure();
+      if (_playerCount == 0 || !_hasFailedToOpen) return;
+
+      final failed = dataSource;
+      if (await _handleProblem(LoadProblem.failed)) return;
+      if (_failureTimer != null ||
+          _playerCount == 0 ||
+          !identical(failed, dataSource) ||
+          !_hasFailedToOpen) {
+        return;
+      }
+      final seconds = min(30, 3 << min(_failures++, 4));
+      SmartDialog.showToast('视频打开失败，$seconds秒后重试');
+      _failureTimer = Timer(Duration(seconds: seconds), () {
+        _failureTimer = null;
+        if (_playerCount != 0 &&
+            identical(failed, dataSource) &&
+            _hasFailedToOpen) {
+          refreshPlayer();
+        }
+      });
+    });
   }
 
   bool get _isPlayUrlExpired =>
@@ -806,8 +858,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     bool autoFullScreenFlag = false,
     int? rotate,
     Future<void> Function(Duration position)? onPlayUrlExpired,
-    Future<void> Function(Duration position, {required bool isLoading})?
-    onStalled,
+    Future<bool> Function(Duration position, LoadProblem problem)? onProblem,
   }) async {
     try {
       _processing = true;
@@ -819,8 +870,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               dataSource.videoSource,
               dataSource.audioSource,
             ]);
-      _onStalled = dataSource is NetworkSource && !isLive ? onStalled : null;
+      _onProblem = dataSource is NetworkSource && !isLive ? onProblem : null;
       _stallDetector.reset();
+      _loadedUntil = null;
+      _failureTimer?.cancel();
+      _failureTimer = null;
+      if (cid != this.cid) {
+        _failures = 0;
+        lastError = null;
+      }
       _lastPosition = seekTo ?? Duration.zero;
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
@@ -1403,6 +1461,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
+        if (!buffering) {
+          _loadedUntil = null;
+          if (player.state.position > Duration.zero) _failures = 0;
+        }
         _stallDetector.onLoading(buffering && player.state.playing);
         // needs new data but the URL has expired (e.g. a long video played
         // past the deadline, or a seek after it): any new request will fail
@@ -1442,38 +1504,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           if (player.state.playing) _refreshExpiredPlayUrl();
           return;
         }
+        if (dataSource is NetworkSource) {
+          // Without the signature.
+          lastError = event.split('?').first;
+          _checkFailure();
+        }
         if (event.startsWith("Failed to open https://") ||
             event.startsWith("Can not open external file https://") ||
             //tcp: ffurl_read returned 0xdfb9b0bb
             //tcp: ffurl_read returned 0xffffff99
             event.startsWith('tcp: ffurl_read returned ')) {
-          if (isBuffering.value && buffered.value == 0) {
-            _handleStall(isLoading: true);
-          }
-          final failed = dataSource;
-          EasyThrottle.throttle(
-            'controllerStream.error.listen',
-            const Duration(milliseconds: 10000),
-            () => Timer(const Duration(milliseconds: 3000), () {
-              // Another line is being tried, or was opened.
-              if (_isHandlingStall || !identical(failed, dataSource)) {
-                return;
-              }
-              // if (kDebugMode) {
-              //   debugPrint("isBuffering.value: ${isBuffering.value}");
-              // }
-              // if (kDebugMode) {
-              //   debugPrint("_buffered.value: ${_buffered.value}");
-              // }
-              if (isBuffering.value && buffered.value == 0) {
-                SmartDialog.showToast(
-                  '视频链接打开失败，重试中',
-                  displayTime: const Duration(milliseconds: 500),
-                );
-                refreshPlayer();
-              }
-            }),
-          );
+          return;
         } else if (event.startsWith('Could not open codec')) {
           SmartDialog.showToast('无法加载解码器, $event，可能会切换至软解');
         } else if (!onlyPlayAudio.value) {
@@ -1521,6 +1562,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _liveFailures = 0;
     _stopIOSListeners();
     _stallDetector.reset();
+    _failureTimer?.cancel();
+    _failureTimer = null;
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;

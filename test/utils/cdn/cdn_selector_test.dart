@@ -224,10 +224,14 @@ void main() {
       handler = (request) => request.response
         ..statusCode = HttpStatus.forbidden
         ..close();
-      expect((await measure()).isOk, isFalse);
+      final refused = await measure();
+      expect(refused.isOk, isFalse);
+      expect(refused.error, '403');
       handler = (_) {};
       final watch = Stopwatch()..start();
-      expect((await measure()).isOk, isFalse);
+      final silent = await measure();
+      expect(silent.isOk, isFalse);
+      expect(silent.error, '超时');
       expect(watch.elapsedMilliseconds, lessThan(1500));
       await server.close(force: true);
       expect((await measure()).isOk, isFalse);

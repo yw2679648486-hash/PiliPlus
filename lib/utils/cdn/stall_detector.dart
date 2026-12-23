@@ -2,6 +2,20 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+enum LoadProblem {
+  /// It wasn't opened at all.
+  failed,
+
+  /// Loading goes on, but for long.
+  slow,
+
+  /// Nothing was received for long.
+  stuck,
+
+  /// Playing stopped several times.
+  interrupted,
+}
+
 /// Tells when a video keeps stopping because it isn't loaded fast enough.
 class StallDetector {
   StallDetector({

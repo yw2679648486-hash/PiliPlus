@@ -11,11 +11,17 @@ import 'package:flutter/foundation.dart';
 /// What was measured of a line, [bps] is 0 if it failed.
 @immutable
 class CdnProbe {
-  const CdnProbe({required this.line, required this.bps, this.latency});
+  const CdnProbe({
+    required this.line,
+    required this.bps,
+    this.latency,
+    this.error,
+  });
 
   final CDNService line;
   final double bps;
   final Duration? latency;
+  final String? error;
 
   bool get isOk => bps > 0;
 
@@ -23,7 +29,7 @@ class CdnProbe {
   String toString() => isOk
       ? '$_name ${(bps / 1e6).toStringAsFixed(0)}Mbps'
             '/${latency?.inMilliseconds}毫秒'
-      : '$_name 失败';
+      : '$_name 失败${error == null ? '' : '($error)'}';
 
   String get _name => line == CDNService.backupUrl ? '默认线路' : line.name;
 }
@@ -299,7 +305,7 @@ class CdnSelector {
       }
     }
 
-    var failed = false;
+    String? error;
     final timer = Timer(timeout, finish);
     unawaited(cancelled.then((_) => finish()));
     unawaited(
@@ -307,7 +313,13 @@ class CdnSelector {
           .catchError((Object e) {
             // Closing the client below also ends up here.
             if (!done.isCompleted) {
-              failed = true;
+              error = switch (e) {
+                HttpException(:final message) => message,
+                TimeoutException() => '超时',
+                HandshakeException() => '加密连接失败',
+                SocketException() => '连接失败',
+                _ => '${e.runtimeType}',
+              };
               if (kDebugMode) debugPrint('CdnSelector ${line.name}: $e');
             }
           })
@@ -317,10 +329,12 @@ class CdnSelector {
     timer.cancel();
     watch.stop();
     client.close(force: true);
+    final bps = error == null ? meter.result : 0.0;
     return CdnProbe(
       line: line,
-      bps: failed ? 0 : meter.result,
+      bps: bps,
       latency: first,
+      error: error ?? (bps == 0 ? '超时' : null),
     );
   }
 }

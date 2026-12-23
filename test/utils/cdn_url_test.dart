@@ -45,12 +45,21 @@ void main() {
     expect(Uri.parse(url).queryParameters['url'], mcdn);
   });
 
-  test('Akamai is kept intact when there is nothing else', () {
+  test('Akamai is replaced even when there is nothing else', () {
+    final original = Uri.parse(akamai);
     for (final service in CDNService.values) {
-      expect(
+      final uri = Uri.parse(
         VideoUtils.getCdnUrl([akamai], defaultCDNService: service),
-        akamai,
       );
+      expect(uri.host, isNot(original.host));
+      expect(
+        uri.host,
+        service == CDNService.akamai || service.host == null
+            ? CDNService.cosov.host
+            : service.host,
+      );
+      expect(uri.path, original.path);
+      expect(uri.queryParameters, original.queryParameters);
     }
   });
 

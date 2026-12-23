@@ -54,6 +54,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/cdn/cdn_selector.dart';
+import 'package:PiliPlus/utils/cdn/stall_detector.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
@@ -709,7 +710,14 @@ class VideoDetailController extends GetxController
   int _lineRequest = 0;
   bool _isChoosingLine = false;
 
-  static const _maxLineSwitches = 4;
+  int _reconnects = 0;
+  int _openFailures = 0;
+  final _lastSwitchCheck = Stopwatch();
+
+  static const _maxLineSwitches = 3;
+  static const _maxReconnects = 2;
+  static const _maxOpenFailures = 3;
+  static const _switchCheckInterval = Duration(seconds: 20);
 
   double get _neededBps => CdnSelector.neededBps(
     firstVideo.bandWidth,
@@ -732,10 +740,16 @@ class VideoDetailController extends GetxController
       _slowLines.clear();
       _lineSwitches = 0;
       _toldSlowNetwork = false;
+      _reconnects = 0;
+      _openFailures = 0;
+      _lastSwitchCheck
+        ..stop()
+        ..reset();
     }
     final request = ++_lineRequest;
     if (VideoUtils.cdnService != CDNService.auto) {
-      _line = null;
+      // Unless it couldn't be opened.
+      if (_slowLines.isEmpty) _line = null;
       _isChoosingLine = false;
       return true;
     }
@@ -752,63 +766,118 @@ class VideoDetailController extends GetxController
     return true;
   }
 
-  Future<void> _onStalled(Duration position, {required bool isLoading}) async {
+  /// Opens the video with another line, or once more, if that is likely to help.
+  Future<bool> _onProblem(Duration position, LoadProblem problem) async {
     final url = videoUrl;
-    final current = _line;
-    // Not if the user entered another address either.
     if (isClosed ||
         isQuerying ||
         _isChoosingLine ||
-        !_autoPlay.value ||
-        current == null ||
-        VideoUtils.cdnService != CDNService.auto ||
-        _lineSwitches >= _maxLineSwitches ||
+        url == null ||
+        // The user entered another address.
         url != _lineUrl(firstVideo)) {
-      return;
+      return false;
     }
+    if (problem == .failed) return _onOpenFailed(url, position);
+    if (!_autoPlay.value) return false;
+
+    final cid = this.cid.value;
+    final current = _line;
+    if (current != null &&
+        _lineSwitches < _maxLineSwitches &&
+        // Measuring slows down loading.
+        (!_lastSwitchCheck.isRunning ||
+            _lastSwitchCheck.elapsed >= _switchCheckInterval)) {
+      final request = ++_lineRequest;
+      final bytesPerSecond = (firstVideo.bandWidth ?? 0) / 8;
+      final line = await CdnSelector.instance.chooseOther(
+        firstVideo.playUrls,
+        current: current,
+        neededBps: _neededBps,
+        // About where it is playing, but not past the end.
+        offset: (bytesPerSecond * position.inSeconds * 0.8).toInt(),
+        avoid: _slowLines,
+      );
+      _lastSwitchCheck
+        ..reset()
+        ..start();
+      if (isClosed ||
+          isQuerying ||
+          cid != this.cid.value ||
+          request != _lineRequest ||
+          !plPlayerController.playerStatus.isPlaying ||
+          // It went on meanwhile.
+          problem != .interrupted && !plPlayerController.isBuffering.value) {
+        return false;
+      }
+      if (line != null && line != current) {
+        CdnSelector.instance.reportSlow(url);
+        return _openWith(line, position, '缓冲较慢');
+      }
+      if (line == null && problem != .interrupted && !_toldSlowNetwork) {
+        _toldSlowNetwork = true;
+        SmartDialog.showToast('各线路都较慢，可尝试降低画质');
+      }
+    }
+    if (problem == .stuck && _reconnects < _maxReconnects) {
+      _reconnects++;
+      SmartDialog.showToast('加载中断，正在重新连接');
+      playedTime = position;
+      await playerInit();
+      return true;
+    }
+    return false;
+  }
+
+  /// Even a line that the user chose is given up for a video then.
+  Future<bool> _onOpenFailed(String url, Duration position) async {
+    if (_openFailures++ >= _maxOpenFailures) return false;
     final cid = this.cid.value;
     final request = ++_lineRequest;
-    CdnSelector.instance.reportSlow(url!);
-    final bytesPerSecond = (firstVideo.bandWidth ?? 0) / 8;
-    final line = await CdnSelector.instance.chooseOther(
+    final current = _line ?? VideoUtils.cdnService;
+    CdnSelector.instance.reportSlow(url);
+    _slowLines.add(current == .auto ? .backupUrl : current);
+    final line = await CdnSelector.instance.choose(
       firstVideo.playUrls,
-      current: current,
       neededBps: _neededBps,
-      // About where it is playing, but not past the end.
-      offset: (bytesPerSecond * position.inSeconds * 0.8).toInt(),
       avoid: _slowLines,
     );
     if (isClosed ||
         isQuerying ||
         cid != this.cid.value ||
-        request != _lineRequest ||
-        !plPlayerController.playerStatus.isPlaying ||
-        // It went on meanwhile.
-        isLoading && !plPlayerController.isBuffering.value) {
-      return;
+        request != _lineRequest) {
+      return false;
     }
-    if (line == null) {
-      if (isLoading && !_toldSlowNetwork) {
-        _toldSlowNetwork = true;
-        SmartDialog.showToast('各线路都较慢，可尝试降低画质');
-      }
-      return;
+    final probes = CdnSelector.instance.lastProbes;
+    if (!_slowLines.contains(line) &&
+        probes.any((e) => e.line == line && e.isOk)) {
+      return _openWith(line, position, '线路打不开');
     }
-    if (line == current) {
-      if (!isLoading) return;
-      SmartDialog.showToast('加载中断，正在重新连接');
-    } else {
-      _slowLines.add(current);
-      _line = line;
-      videoUrl = _lineUrl(firstVideo);
-      if (_currentAudio case final audio?) {
-        audioUrl = _lineUrl(audio, isAudio: true);
-      }
-      SmartDialog.showToast('缓冲较慢，已换到 ${CDNService.describe(videoUrl!)}');
+    // The servers answer, but refuse these addresses.
+    if (probes.any((e) => int.tryParse(e.error ?? '') != null)) {
+      _slowLines.clear();
+      playedTime = position;
+      await queryVideoUrl(fromReset: true);
+      return true;
     }
+    return false;
+  }
+
+  Future<bool> _openWith(
+    CDNService line,
+    Duration position,
+    String reason,
+  ) async {
+    if (_line case final current?) _slowLines.add(current);
     _lineSwitches++;
+    _line = line;
+    videoUrl = _lineUrl(firstVideo);
+    if (_currentAudio case final audio?) {
+      audioUrl = _lineUrl(audio, isAudio: true);
+    }
+    SmartDialog.showToast('$reason，已换到 ${CDNService.describe(videoUrl!)}');
     playedTime = position;
     await playerInit();
+    return true;
   }
 
   AudioItem? get _currentAudio {
@@ -825,12 +894,16 @@ class VideoDetailController extends GetxController
     final url = videoUrl;
     if (url == null || url.isEmpty || isFileSource) return null;
     final name = CDNService.describe(url);
-    if (VideoUtils.cdnService != CDNService.auto) return name;
-    final probes = CdnSelector.instance.lastProbes;
+    final error = plPlayerController.lastError;
+    final probes = _line == null
+        ? const <CdnProbe>[]
+        : CdnSelector.instance.lastProbes;
     return [
-      '$name（自动选择）',
-      if (_lineSwitches > 0) '本视频已换线或重连 $_lineSwitches 次',
+      if (_line == null) name else '$name（自动选择）',
+      if (_lineSwitches + _reconnects > 0)
+        '本视频已换线 $_lineSwitches 次，重连 $_reconnects 次',
       if (probes.isNotEmpty) '最近测速：${probes.join('，')}',
+      if (error != null) '最近的错误：$error',
     ].join('\n');
   }
 
@@ -912,7 +985,7 @@ class VideoDetailController extends GetxController
       autoFullScreenFlag: autoFullScreenFlag,
       rotate: _rotate,
       onPlayUrlExpired: isFileSource ? null : _onPlayUrlExpired,
-      onStalled: isFileSource ? null : _onStalled,
+      onProblem: isFileSource ? null : _onProblem,
     );
 
     if (isClosed) return;
