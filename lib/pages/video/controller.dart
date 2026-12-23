@@ -55,6 +55,7 @@ import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
+import 'package:PiliPlus/utils/ios/device_state.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -772,6 +773,7 @@ class VideoDetailController extends GetxController
       volume: volume,
       autoFullScreenFlag: autoFullScreenFlag,
       rotate: _rotate,
+      onPlayUrlExpired: isFileSource ? null : _onPlayUrlExpired,
     );
 
     if (isClosed) return;
@@ -794,6 +796,17 @@ class VideoDetailController extends GetxController
   }
 
   bool isQuerying = false;
+  int? _queryingCid;
+  ({bool fromReset, bool autoFullScreenFlag})? _pendingQuery;
+
+  /// Play URLs expire about 2h after they are fetched; fetch fresh ones and
+  /// resume from [position].
+  Future<void> _onPlayUrlExpired(Duration position) async {
+    if (isClosed) return;
+    playedTime = position;
+    _autoPlay.value = true;
+    await queryVideoUrl(fromReset: true);
+  }
 
   final languages = Rxn<List<LanguageItem>>();
   final currLang = Rxn<String>();
@@ -842,13 +855,29 @@ class VideoDetailController extends GetxController
       return initPlayerIfNeeded(autoFullScreenFlag);
     }
     if (isQuerying) {
+      // Switched to another video meanwhile: the running query is for the old
+      // one, and its result will be dropped.
+      if (_queryingCid != cid.value) {
+        _pendingQuery = (
+          fromReset: fromReset,
+          autoFullScreenFlag: autoFullScreenFlag,
+        );
+      }
       return;
     }
     isQuerying = true;
     try {
+      _queryingCid = cid.value;
       await _queryVideoUrl(fromReset, autoFullScreenFlag);
+      while (_pendingQuery != null && !isClosed) {
+        final (:fromReset, :autoFullScreenFlag) = _pendingQuery!;
+        _pendingQuery = null;
+        _queryingCid = cid.value;
+        await _queryVideoUrl(fromReset, autoFullScreenFlag);
+      }
     } finally {
       isQuerying = false;
+      _pendingQuery = null;
     }
   }
 
@@ -871,11 +900,16 @@ class VideoDetailController extends GetxController
       preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
     }
 
+    final queryCid = cid.value;
     final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    if (isClosed || queryCid != cid.value) return;
 
     if (result case Success(:final response)) {
       data = response;
-      if (data.dash != null) await _supplementVideoQualities();
+      if (data.dash != null) {
+        await _supplementVideoQualities();
+        if (isClosed || queryCid != cid.value) return;
+      }
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
@@ -958,7 +992,15 @@ class VideoDetailController extends GetxController
         );
         return;
       }
-      final cacheVideoQa = plPlayerController.cacheVideoQa!;
+      var cacheVideoQa = plPlayerController.cacheVideoQa!;
+      if (cacheVideoQa > VideoQuality.high1080.code &&
+          !fromReset &&
+          IOSDeviceState.shouldSavePower) {
+        cacheVideoQa = VideoQuality.high1080.code;
+        SmartDialog.showToast(
+          IOSDeviceState.isHot ? '手机过热，已降为1080P' : '低电量模式，已降为1080P',
+        );
+      }
       final (
         int targetQuality,
         FormatItem targetFormat,

@@ -10,6 +10,7 @@ import 'package:PiliPlus/utils/accounts/account_type_adapter.dart';
 import 'package:PiliPlus/utils/accounts/cookie_jar_adapter.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/set_int_adapter.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:hive_ce/hive.dart';
@@ -77,9 +78,13 @@ abstract final class GStorage {
     }
   }
 
+  /// Kept out of exports, which are shared and stored as plain text.
+  static const _secretKeys = [SettingBoxKey.webdavPassword];
+
   static String exportAllSettings() {
     return Utils.jsonEncoder.convert({
-      setting.name: setting.toMap(),
+      setting.name: setting.toMap()
+        ..removeWhere((key, _) => _secretKeys.contains(key)),
       video.name: video.toMap(),
     });
   }
@@ -87,13 +92,36 @@ abstract final class GStorage {
   static Future<void> importAllSettings(String data) =>
       importAllJsonSettings(jsonDecode(data));
 
-  static Future<List<void>> importAllJsonSettings(
+  static Future<void> importAllJsonSettings(
     Map<String, dynamic> map,
-  ) {
-    return Future.wait([
-      setting.clear().then((_) => setting.putAll(map[setting.name])),
-      video.clear().then((_) => video.putAll(map[video.name])),
-    ]);
+  ) async {
+    final newSetting = map[setting.name];
+    final newVideo = map[video.name];
+    if (newSetting is! Map || newVideo is! Map) {
+      throw const FormatException('设置数据格式不正确');
+    }
+    final oldSetting = setting.toMap();
+    final oldVideo = video.toMap();
+    try {
+      await _replaceAll(setting, {
+        for (final key in _secretKeys)
+          if (oldSetting.containsKey(key)) key: oldSetting[key],
+        ...newSetting,
+      });
+      await _replaceAll(video, newVideo);
+    } catch (_) {
+      await _replaceAll(setting, oldSetting);
+      await _replaceAll(video, oldVideo);
+      rethrow;
+    }
+  }
+
+  /// Without a moment at which the box is empty.
+  static Future<void> _replaceAll(Box<dynamic> box, Map data) async {
+    await box.putAll(data);
+    await box.deleteAll(
+      box.keys.where((key) => !data.containsKey(key)).toList(),
+    );
   }
 
   static void regAdapter() {

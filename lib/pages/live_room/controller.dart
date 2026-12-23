@@ -131,10 +131,16 @@ class LiveRoomController extends GetxController
       autoplay: autoplay,
       isVertical: isVertical.value,
       autoFullScreenFlag: autoFullScreenFlag,
+      onPlayUrlExpired: (_) => queryLiveUrl(isRetry: true),
     );
   }
 
-  Future<void> queryLiveUrl({bool autoFullScreenFlag = false}) async {
+  /// [isRetry]: after a playback error, which is retried by the player.
+  Future<void> queryLiveUrl({
+    bool autoFullScreenFlag = false,
+    bool isRetry = false,
+  }) async {
+    if (isRetry && isClosed) return;
     currentQn.value ??= .fromCode(
       await ConnectivityUtils.isWiFi
           ? Pref.liveQuality
@@ -145,6 +151,7 @@ class LiveRoomController extends GetxController
       qn: currentQn.value!.code,
       onlyAudio: plPlayerController.onlyPlayAudio.value,
     );
+    if (isRetry && isClosed) return;
     if (res case Success(:final response)) {
       if (response.liveStatus != 1) {
         _showDialog('当前直播间未开播');
@@ -181,6 +188,8 @@ class LiveRoomController extends GetxController
         if (!isLoaded.value && isMainLogin) _fetchBlockRules(),
       ]);
       isLoaded.value = true;
+    } else if (isRetry) {
+      await plPlayerController.refreshPlayer();
     } else {
       _showDialog(res.toString());
     }

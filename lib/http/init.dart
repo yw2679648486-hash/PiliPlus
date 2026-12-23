@@ -144,16 +144,21 @@ class Request {
       enableSystemProxy = false;
     }
 
+    // 使用代理不等于信任任意证书，需要抓包时另外打开该选项
+    final allowBadCertificate = kDebugMode || Pref.badCertificateCallback;
     final http11Adapter = IOHttpClientAdapter(
-      createHttpClient: enableSystemProxy
-          ? () => HttpClient()
-              ..idleTimeout = const Duration(seconds: 15)
-              ..autoUncompress = false
-              ..findProxy = ((_) => 'PROXY $systemProxyHost:$systemProxyPort')
-              ..badCertificateCallback = (cert, host, port) => true
-          : () => HttpClient()
-              ..idleTimeout = const Duration(seconds: 15)
-              ..autoUncompress = false, // Http2Adapter没有自动解压, 统一行为
+      createHttpClient: () {
+        final client = HttpClient()
+          ..idleTimeout = const Duration(seconds: 15)
+          ..autoUncompress = false; // Http2Adapter没有自动解压, 统一行为
+        if (enableSystemProxy) {
+          client.findProxy = (_) => 'PROXY $systemProxyHost:$systemProxyPort';
+        }
+        if (allowBadCertificate) {
+          client.badCertificateCallback = (cert, host, port) => true;
+        }
+        return client;
+      },
     );
 
     final connectionManager = _enableHttp2
@@ -163,16 +168,19 @@ class Request {
             // 会抛 DioH2NotSupportedException 并落到 fallbackAdapter，
             // 否则 TLS 握手阶段就被 no_application_protocol 拒绝。
             supportedProtocols: const ['h2', 'http/1.1'],
-            onClientCreate: enableSystemProxy
-                ? (_, config) => config
-                    ..proxy = Uri(
-                      scheme: 'http',
-                      host: systemProxyHost,
-                      port: systemProxyPort,
-                    )
-                    ..onBadCertificate = (_) => true
-                : kDebugMode || Pref.badCertificateCallback
-                ? (_, config) => config.onBadCertificate = (_) => true
+            onClientCreate: enableSystemProxy || allowBadCertificate
+                ? (_, config) {
+                    if (enableSystemProxy) {
+                      config.proxy = Uri(
+                        scheme: 'http',
+                        host: systemProxyHost,
+                        port: systemProxyPort,
+                      );
+                    }
+                    if (allowBadCertificate) {
+                      config.onBadCertificate = (_) => true;
+                    }
+                  }
                 : null,
           )
         : null;

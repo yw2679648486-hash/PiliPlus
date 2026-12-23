@@ -29,6 +29,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/render_size.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -44,6 +45,7 @@ import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
+import 'package:PiliPlus/utils/ios/hwdec_recovery.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
@@ -52,6 +54,7 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:easy_debounce/easy_throttle.dart';
@@ -482,6 +485,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   late int cacheAudioQa = Pref.defaultAudioQa;
   bool enableHeart = true;
   late final String? hwdec = Pref.enableHA ? Pref.hardwareDecoding : null;
+  IOSHwdecRecovery? _hwdecRecovery;
+  AppLifecycleListener? _iosLifecycleListener;
 
   late final progressType = Pref.btmProgressBehavior;
   late final enableQuickDouble = Pref.enableQuickDouble;
@@ -698,6 +703,51 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   bool _processing = false;
   bool get processing => _processing;
 
+  /// Expiry of the current network play URLs (`deadline=`, about 2h after
+  /// they were fetched). Past it the CDN rejects new range requests, so the
+  /// player stalls as soon as the buffered part runs out.
+  DateTime? _playUrlDeadline;
+
+  /// Fetches fresh play URLs and reopens the player at the given position.
+  Future<void> Function(Duration position)? _onPlayUrlExpired;
+  bool _refreshingPlayUrl = false;
+  DateTime? _lastPlayUrlRefresh;
+
+  /// Last non-zero playback position; mpv reports zero after a failed read.
+  Duration _lastPosition = Duration.zero;
+
+  bool get _isPlayUrlExpired =>
+      _onPlayUrlExpired != null &&
+      _playUrlDeadline != null &&
+      DateTime.now().isAfter(
+        _playUrlDeadline!.subtract(const Duration(seconds: 30)),
+      );
+
+  Future<void>? _refreshExpiredPlayUrl() {
+    final callback = _onPlayUrlExpired;
+    if (callback == null || _refreshingPlayUrl) return null;
+    // Fetching may keep failing, e.g. without network.
+    final now = DateTime.now();
+    if (_lastPlayUrlRefresh case final last?
+        when now.difference(last).abs() < const Duration(seconds: 5)) {
+      return null;
+    }
+    _lastPlayUrlRefresh = now;
+    _refreshingPlayUrl = true;
+    final oldDeadline = _playUrlDeadline;
+    final position = _videoPlayerController?.state.position ?? Duration.zero;
+    return callback(
+      position > Duration.zero ? position : _lastPosition,
+    ).whenComplete(() {
+      _refreshingPlayUrl = false;
+      // freshly fetched URLs still look expired: the device clock is off,
+      // stop checking instead of reloading over and over
+      if (_playUrlDeadline != oldDeadline && _isPlayUrlExpired) {
+        _playUrlDeadline = null;
+      }
+    });
+  }
+
   // offline
   bool get isFileSource => dataSource is FileSource;
 
@@ -727,10 +777,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     Volume? volume,
     bool autoFullScreenFlag = false,
     int? rotate,
+    Future<void> Function(Duration position)? onPlayUrlExpired,
   }) async {
     try {
       _processing = true;
       this.isLive = isLive;
+      _onPlayUrlExpired = dataSource is NetworkSource ? onPlayUrlExpired : null;
+      _playUrlDeadline = isLive || _onPlayUrlExpired == null
+          ? null
+          : VideoUtils.getPlayUrlDeadline([
+              dataSource.videoSource,
+              dataSource.audioSource,
+            ]);
+      _lastPosition = seekTo ?? Duration.zero;
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
       this.height = height;
@@ -882,6 +941,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (Platform.isAndroid) {
       // Avoid sizing the surface using mpv's idle window between media loads.
       player.setProperty('force-window', 'no');
+    } else if (Platform.isIOS) {
+      // The texture always has the aspect ratio of the video, except for the
+      // rounding of a limited size, which must not add a black line.
+      player.setProperty('keepaspect', 'no');
     }
 
     player.setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl);
@@ -951,6 +1014,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     assert(!isLive || seekTo == null);
+    // The size of the next video is unknown yet.
+    if (Platform.isIOS) await _videoController?.setSize();
     await player.open(
       Media(
         video,
@@ -965,12 +1030,155 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (dataSource is FileSource) {
       return null;
     }
+    if (_isPlayUrlExpired) {
+      return _refreshExpiredPlayUrl();
+    }
     if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
       var media = ctr.current.last;
-      if (!isLive) media = media.copyWith(start: ctr.state.position);
+      if (!isLive) {
+        final position = ctr.state.position;
+        media = media.copyWith(
+          start: position > Duration.zero ? position : _lastPosition,
+        );
+      }
       return ctr.open(media, play: true);
     }
     return null;
+  }
+
+  // iOS: rendering no more than what can be seen
+
+  /// Whether the video is enlarged by the pinch gesture.
+  bool _isZoomedIn = false;
+  set isZoomedIn(bool value) {
+    if (_isZoomedIn != value) {
+      _isZoomedIn = value;
+      updateRenderSize();
+    }
+  }
+
+  bool _redrawToggle = false;
+
+  /// Limits the size mpv renders at to what the screen can show.
+  Future<void> updateRenderSize() async {
+    if (!Platform.isIOS) return;
+    final player = _videoPlayerController;
+    final controller = _videoController;
+    if (player == null || controller == null) return;
+    final params = player.state.videoParams;
+    var video = Size(
+      (params.dw ?? 0).toDouble(),
+      (params.dh ?? 0).toDouble(),
+    );
+    // Not loaded, or the video track is off.
+    if (video.isEmpty) return;
+    if (params.rotate == 90 || params.rotate == 270) video = video.flipped;
+
+    final fit = videoFit.value;
+    // The shaders upscale the video, which needs the original size.
+    final size = _isZoomedIn || superResolutionType.value != .disable
+        ? null
+        : limitRenderSize(
+            video: video,
+            box: playerBox(
+              view: WidgetsBinding
+                  .instance
+                  .platformDispatcher
+                  .views
+                  .first
+                  .physicalSize,
+              isFullScreen: isFullScreen.value,
+              isPortraitVideo: video.height > video.width,
+              followsRotation: horizontalScreen,
+            ),
+            fit: fit.boxFit,
+            aspectRatio: fit.aspectRatio,
+          );
+    final future = controller.setSize(width: size?.width, height: size?.height);
+    if (future == null) return;
+    await future;
+    // The size is only applied when a frame is rendered. Changing any option of
+    // the video output, here one without effect on iOS, makes mpv redraw.
+    if (!player.state.playing && _videoPlayerController == player) {
+      _redrawToggle = !_redrawToggle;
+      player.setProperty('hidpi-window-scale', _redrawToggle ? 'no' : 'yes');
+    }
+  }
+
+  // iOS: background
+
+  Timer? _videoOffTimer;
+  bool _isVideoOff = false;
+  bool _isInBackground = false;
+
+  void _startIOSListeners(NativePlayer player) {
+    if (!Platform.isIOS) return;
+    if (hwdec case final hwdec?) {
+      _hwdecRecovery = IOSHwdecRecovery(
+        getCurrent: () => player.getProperty('hwdec-current'),
+        isPlaying: () => player.state.playing,
+        reinit: () {
+          if (kDebugMode) debugPrint('restoring hwdec after background');
+          // Changing the option reinitializes the decoder, which clears mpv's
+          // record of the failed hwdec. Setting the same value may not count.
+          player
+            ..setProperty('hwdec', 'no')
+            ..setProperty('hwdec', hwdec);
+        },
+      );
+    }
+    _iosLifecycleListener = AppLifecycleListener(
+      onStateChange: (state) {
+        _hwdecRecovery?.onLifecycleChanged(state);
+        _onIOSLifecycleChanged(player, state);
+      },
+    );
+  }
+
+  void _stopIOSListeners() {
+    _iosLifecycleListener?.dispose();
+    _iosLifecycleListener = null;
+    _hwdecRecovery?.dispose();
+    _hwdecRecovery = null;
+    _videoOffTimer?.cancel();
+    _videoOffTimer = null;
+    _isVideoOff = false;
+    _isInBackground = false;
+  }
+
+  /// Nobody sees the video in the background, but mpv would go on decoding it,
+  /// in software since iOS takes the hardware decoder away.
+  void _onIOSLifecycleChanged(NativePlayer player, AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+        _isInBackground = true;
+        _scheduleVideoOff(player);
+      case AppLifecycleState.resumed:
+        _isInBackground = false;
+        _videoOffTimer?.cancel();
+        _videoOffTimer = null;
+        if (_isVideoOff) {
+          _isVideoOff = false;
+          player.setProperty('vid', 'auto');
+        }
+      default:
+    }
+  }
+
+  void _scheduleVideoOff(NativePlayer player) {
+    if (!_isInBackground || _isVideoOff) return;
+    _videoOffTimer?.cancel();
+    // PiP reports itself a moment after the app has left the foreground.
+    _videoOffTimer = Timer(const Duration(seconds: 2), () {
+      _videoOffTimer = null;
+      if (IOSPipHelper.isActive ||
+          onlyPlayAudio.value ||
+          !player.state.playing) {
+        return;
+      }
+      _isVideoOff = true;
+      player.setProperty('vid', 'no');
+    });
   }
 
   // 开始播放
@@ -1030,11 +1238,24 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 播放事件监听
   void _startListeners(NativePlayer player) {
     assert(_subscriptions == null);
+    _startIOSListeners(player);
     final stream = player.stream;
     _subscriptions = [
+      if (Platform.isIOS) ...[
+        stream.videoParams.listen((_) => updateRenderSize()),
+        isFullScreen.listen((_) => updateRenderSize()),
+        videoFit.listen((_) => updateRenderSize()),
+        superResolutionType.listen((_) => updateRenderSize()),
+      ],
+
       /// playing
       stream.playing.listen((bool playing) {
         if (playing) {
+          _hwdecRecovery?.onPlaying();
+          _scheduleVideoOff(player);
+          // resumed after a long pause: the buffered part would play, then
+          // stall on the expired URL
+          if (_isPlayUrlExpired) _refreshExpiredPlayUrl();
           playerStatus = .playing;
           _stopWakeLockTimer();
           _updatePlaybackState();
@@ -1080,6 +1301,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
       /// position
       stream.position.listen((Duration position) {
+        if (position > Duration.zero) {
+          _lastPosition = position;
+          if (isLive && !isBuffering.value) _liveFailures = 0;
+        }
         final posInSeconds = position.inSeconds;
 
         if (posInSeconds != this.position.value) {
@@ -1105,6 +1330,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
+        // needs new data but the URL has expired (e.g. a long video played
+        // past the deadline, or a seek after it): any new request will fail
+        if (buffering && player.state.playing && _isPlayUrlExpired) {
+          _refreshExpiredPlayUrl();
+        }
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
           _updatePlaybackState();
@@ -1130,8 +1360,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           if (event.startsWith('tcp: ffurl_read returned ') ||
               event.startsWith("Failed to open https://") ||
               event.startsWith("Can not open external file https://")) {
-            Timer(const Duration(milliseconds: 3000), refreshPlayer);
+            _retryLive();
           }
+          return;
+        }
+        if (_isPlayUrlExpired) {
+          if (player.state.playing) _refreshExpiredPlayUrl();
           return;
         }
         if (event.startsWith("Failed to open https://") ||
@@ -1176,8 +1410,34 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     ];
   }
 
+  Timer? _liveRetryTimer;
+  int _liveFailures = 0;
+
+  /// One failure is reported as several errors.
+  void _retryLive() {
+    if (_liveRetryTimer != null) return;
+    final failures = _liveFailures++;
+    _liveRetryTimer = Timer(
+      Duration(seconds: min(30, 3 << min(failures, 4))),
+      () {
+        _liveRetryTimer = null;
+        if (!isLive) return;
+        // The address may have expired if opening it again didn't help.
+        if (failures > 0 && _onPlayUrlExpired != null) {
+          _refreshExpiredPlayUrl();
+        } else {
+          refreshPlayer();
+        }
+      },
+    );
+  }
+
   /// 移除事件监听
   void _removeListeners() {
+    _liveRetryTimer?.cancel();
+    _liveRetryTimer = null;
+    _liveFailures = 0;
+    _stopIOSListeners();
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;
@@ -1190,6 +1450,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _heartDuration = position.inSeconds;
 
     danmakuController?.clear();
+    _lastPosition = position;
     try {
       await _videoPlayerController?.seek(position);
       _updateIOSPip(position);
@@ -1772,7 +2033,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   Future<void> getVideoShot() async {
-    videoShot = await VideoHttp.videoshot(bvid: bvid, cid: cid!);
+    final cid = this.cid!;
+    final res = await VideoHttp.videoshot(bvid: bvid, cid: cid);
+    if (cid == this.cid) videoShot = res;
   }
 
   int _screenshotState = 0;

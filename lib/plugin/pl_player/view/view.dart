@@ -239,6 +239,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     );
 
     _transformationController = TransformationController();
+    if (Platform.isIOS) {
+      _transformationController.addListener(_onTransformChanged);
+    }
 
     videoController = plPlayerController.videoController!;
 
@@ -362,6 +365,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     _brightnessListener?.cancel();
     _resetSubPaddingIfNeeded();
     _controlsListener?.cancel();
+    if (Platform.isIOS) plPlayerController.isZoomedIn = false;
     _transformationController.dispose();
     _removeDmAction();
     if (PlatformUtils.isMobile) {
@@ -870,6 +874,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   bool get isFullScreen => plPlayerController.isFullScreen.value;
 
   late final TransformationController _transformationController;
+
+  void _onTransformChanged() {
+    plPlayerController.isZoomedIn =
+        _transformationController.value.getMaxScaleOnAxis() > 1.01;
+  }
 
   late ColorScheme colorScheme;
 

@@ -225,6 +225,8 @@ abstract final class SettingBoxKey {
       danmakuFixedV = 'danmakuFixedV',
       danmakuStatic2Scroll = 'danmakuStatic2Scroll',
       danmakuLineHeight = 'danmakuLineHeight',
+      danmakuMaxFps = 'danmakuMaxFps',
+      autoPowerSaving = 'autoPowerSaving',
       danmakuStrokeWidth = 'strokeWidth',
       danmakuFontWeight = 'fontWeight';
 

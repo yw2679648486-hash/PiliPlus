@@ -1,5 +1,7 @@
+import 'dart:async' show Timer;
 import 'dart:collection';
 import 'dart:io' show File;
+import 'dart:math' show min;
 
 import 'package:PiliPlus/grpc/bilibili/community/service/dm/v1.pb.dart';
 import 'package:PiliPlus/grpc/dm.dart';
@@ -28,15 +30,44 @@ class PlDanmakuController {
   late final Set<int> _requestedSeg = HashSet();
   late final Map<int, List<DanmakuElem>> _dmSegMap = HashMap();
 
+  /// Tells the requests of the current video from those of a previous one.
+  int _generation = 0;
+  int _failures = 0;
+  Timer? _retryTimer;
+
   void dispose() {
-    _dmSegMap.clear();
-    _requestedSeg.clear();
+    _clear();
   }
 
   void reset(int cid) {
     _cid = cid;
+    _clear();
+  }
+
+  void _clear() {
+    _generation++;
+    _failures = 0;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _dmSegMap.clear();
     _requestedSeg.clear();
+    _failedSeg.clear();
+  }
+
+  final Set<int> _failedSeg = HashSet();
+
+  /// Asked for about 10 times a second while the segment is missing.
+  void _onFailed(int segmentIndex) {
+    _failedSeg.add(segmentIndex);
+    _retryTimer ??= Timer(
+      Duration(seconds: min(30, 1 << min(_failures, 5))),
+      () {
+        _retryTimer = null;
+        _failures++;
+        _requestedSeg.removeAll(_failedSeg);
+        _failedSeg.clear();
+      },
+    );
   }
 
   Future<void> queryDanmaku(int segmentIndex) async {
@@ -47,18 +78,21 @@ class PlDanmakuController {
       return;
     }
     _requestedSeg.add(segmentIndex);
+    final generation = _generation;
     final res = await DmGrpc.dmSegMobile(
       cid: _cid,
       segmentIndex: segmentIndex + 1,
     );
+    if (generation != _generation) return;
 
     if (res case Success(:final response)) {
+      _failures = 0;
       if (response.state == 1) {
         _plPlayerController.dmState.add(_cid);
       }
       handleDanmaku(response.elems);
     } else {
-      _requestedSeg.remove(segmentIndex);
+      _onFailed(segmentIndex);
     }
   }
 

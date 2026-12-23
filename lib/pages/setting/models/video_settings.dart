@@ -161,7 +161,7 @@ List<SettingsModel> get videoSettings => [
     title: '直播缓冲大小',
     leading: const Icon(Icons.storage_outlined),
     getSubtitle: () =>
-        '当前：${Pref.liveBufferSize > 0 ? '${Pref.liveBufferSize}MB' : '跟随缓冲大小（${(Pref.bufferSize * 2).toStringAsFixed(0)}MB）'}。仅对直播流生效，小于等于0时使用缓冲大小的2倍（此选项即mpv的--demuxer-max-bytes）',
+        '当前：${Pref.liveBufferSize > 0 ? '${Pref.liveBufferSize}MB' : '默认（${Pref.effectiveLiveBufferSize.toStringAsFixed(0)}MB）'}。仅对直播流生效，小于等于0时使用默认值（此选项即mpv的--demuxer-max-bytes）',
     onTap: _showLiveBufferSizeDialog,
   ),
   NormalModel(

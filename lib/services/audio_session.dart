@@ -30,6 +30,8 @@ class AudioSessionHandler {
   void _onInterrupted(AudioInterruptionEvent event) {
     if (event.begin) {
       final player = PlPlayerController.instance;
+      // Left over from an interruption that didn't allow to resume.
+      if (event.type != .duck) _shouldResume = false;
       switch (event.type) {
         case .duck:
           if (player != null && player.playerStatus.isPlaying) {
@@ -60,6 +62,8 @@ class AudioSessionHandler {
                 PlPlayerController.instance?.play();
           }
         case .unknown:
+          // The system asks not to resume.
+          _shouldResume = false;
       }
     }
   }

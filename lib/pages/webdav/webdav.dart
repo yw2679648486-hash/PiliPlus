@@ -89,10 +89,19 @@ class WebDav {
     }
     try {
       final path = '${config.directory}/${_getFileName()}';
+      final bytes = utf8.encode(data);
+      // The previous backup is only replaced once the new one is there.
+      final tmpPath = '$path.tmp';
+      await client.write(tmpPath, bytes);
       try {
-        await client.remove(path);
-      } catch (_) {}
-      await client.write(path, utf8.encode(data));
+        await client.rename(tmpPath, path, true);
+      } catch (_) {
+        // Not every server can move files.
+        await client.write(path, bytes);
+        try {
+          await client.remove(tmpPath);
+        } catch (_) {}
+      }
       SmartDialog.showToast('备份成功');
     } catch (e) {
       SmartDialog.showToast('备份失败: $e');

@@ -5,6 +5,15 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:nm/nm.dart';
 
 abstract final class ConnectivityUtils {
+  static Future<bool> get isOnline async {
+    try {
+      final result = await Connectivity().checkConnectivity();
+      return result.any((e) => e != ConnectivityResult.none);
+    } catch (_) {
+      return true;
+    }
+  }
+
   static Future<bool> get isWiFi async {
     try {
       if (Platform.isLinux) {

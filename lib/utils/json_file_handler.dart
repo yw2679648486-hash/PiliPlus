@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:PiliPlus/services/logger.dart';
 import 'package:catcher_2/catcher_2.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 class JsonFileHandler extends ReportHandler {
   final bool enableDeviceParameters;
@@ -52,6 +54,32 @@ class JsonFileHandler extends ReportHandler {
 
   static Future<RandomAccessFile> _flush(RandomAccessFile raf) => raf.flush();
 
+  static const _maxLength = 2 * 1024 * 1024;
+
+  /// Drops the older half of the log, which has one report per line.
+  static Future<RandomAccessFile> _trim(RandomAccessFile raf) async {
+    if (await raf.length() <= _maxLength) return raf;
+    return trimLog(raf, keep: _maxLength ~/ 2);
+  }
+
+  @visibleForTesting
+  static Future<RandomAccessFile> trimLog(
+    RandomAccessFile raf, {
+    required int keep,
+  }) async {
+    final length = await raf.length();
+    // [raf] can't be read.
+    final chunks = await File(raf.path)
+        .openRead(max(0, length - keep))
+        .toList();
+    final tail = chunks.expand((e) => e).toList();
+    final newline = tail.indexOf(0x0A);
+    await raf.setPosition(0);
+    await raf.truncate(0);
+    if (newline >= 0) await raf.writeFrom(tail, newline + 1);
+    return raf;
+  }
+
   static Future<RandomAccessFile> add(
     Future<RandomAccessFile> Function(RandomAccessFile) onValue,
   ) {
@@ -83,6 +111,8 @@ class JsonFileHandler extends ReportHandler {
       enableStackTrace: enableStackTrace,
       enableCustomParameters: enableCustomParameters,
     );
-    return add((raf) => raf.writeString('${jsonEncode(json)}\n'));
+    return add(
+      (raf) => raf.writeString('${jsonEncode(json)}\n').then(_trim),
+    );
   }
 }

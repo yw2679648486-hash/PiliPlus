@@ -225,7 +225,10 @@ abstract final class Pref {
 
   static int get defaultVideoQa => _setting.get(
     SettingBoxKey.defaultVideoQa,
-    defaultValue: VideoQuality.super8k.code,
+    // 手机屏幕上看不出更高画质的差别，发热却明显增加
+    defaultValue: Platform.isIOS
+        ? VideoQuality.high1080.code
+        : VideoQuality.super8k.code,
   );
 
   static int get defaultVideoQaCellular => _setting.get(
@@ -248,7 +251,10 @@ abstract final class Pref {
     if (codecs is List) {
       return codecs.map((i) => VideoDecodeFormatType.values.byName(i)).toList();
     }
-    return const <VideoDecodeFormatType>[.AVC, .AV1];
+    // iOS 内置的 FFmpeg 没有 AV1 硬解，只能放在最后兜底
+    return Platform.isIOS
+        ? const <VideoDecodeFormatType>[.HEVC, .AVC, .AV1]
+        : const <VideoDecodeFormatType>[.AVC, .AV1];
   }
 
   static List<VideoDecodeFormatType> get preferCodecsCellular {
@@ -421,6 +427,16 @@ abstract final class Pref {
   static int get defaultPicQa =>
       _setting.get(SettingBoxKey.defaultPicQa, defaultValue: 10);
 
+  /// 弹幕帧率上限，0 表示跟随屏幕刷新率
+  static int get danmakuMaxFps => _setting.get(
+    SettingBoxKey.danmakuMaxFps,
+    defaultValue: Platform.isIOS ? 60 : 0,
+  );
+
+  /// 过热或低电量模式时自动降低播放开销
+  static bool get autoPowerSaving =>
+      _setting.get(SettingBoxKey.autoPowerSaving, defaultValue: true);
+
   static double get danmakuLineHeight =>
       _setting.get(SettingBoxKey.danmakuLineHeight, defaultValue: 1.6);
 
@@ -575,7 +591,9 @@ abstract final class Pref {
 
   static int get liveQuality => _setting.get(
     SettingBoxKey.liveQuality,
-    defaultValue: LiveQuality.origin.code,
+    defaultValue: Platform.isIOS
+        ? LiveQuality.bluRay.code
+        : LiveQuality.origin.code,
   );
 
   static int get liveQualityCellular => _setting.get(
@@ -836,15 +854,26 @@ abstract final class Pref {
   static bool get enableLongShowControl =>
       _setting.get(SettingBoxKey.enableLongShowControl, defaultValue: false);
 
-  static double get bufferSize =>
-      _setting.get(SettingBoxKey.bufferSize, defaultValue: 4.0);
+  static double get bufferSize => _setting.get(
+    SettingBoxKey.bufferSize,
+    defaultValue: Platform.isIOS ? 32.0 : 4.0,
+  );
 
-  static double get bufferSec =>
-      _setting.get(SettingBoxKey.bufferSec, defaultValue: 16.0);
+  static double get bufferSec => _setting.get(
+    SettingBoxKey.bufferSec,
+    defaultValue: Platform.isIOS ? 40.0 : 16.0,
+  );
 
   /// 直播流前向缓冲区大小（MB），0 表示跟随 [bufferSize] 的两倍
   static double get liveBufferSize =>
       _setting.get(SettingBoxKey.liveBufferSize, defaultValue: 0.0);
+
+  /// iOS 的点播缓冲较大，直播用不到，不跟随
+  static double get effectiveLiveBufferSize {
+    final size = liveBufferSize;
+    if (size > 0) return size;
+    return Platform.isIOS ? 16.0 : bufferSize * 2;
+  }
 
   /// 直播流缓冲时长上限（s），0 表示不限制
   static double get liveBufferSec =>
@@ -856,15 +885,16 @@ abstract final class Pref {
     return {
       'cache': 'yes',
       'cache-secs': bufSec.toStringAsFixed(3),
-      'demuxer-hysteresis-secs': (bufSec / 1.5).toStringAsFixed(3),
+      // 缓冲降到该值以下才继续下载。iOS 上间隔拉长，让网络模块能休眠
+      'demuxer-hysteresis-secs': (bufSec / (Platform.isIOS ? 2 : 1.5))
+          .toStringAsFixed(3),
       'demuxer-max-bytes': bufSiz,
       'demuxer-max-back-bytes': bufSiz,
     };
   }
 
   static Map<String, String> initLiveBuffer() {
-    final liveBufMb = liveBufferSize;
-    final effectiveSizeMb = liveBufMb > 0 ? liveBufMb : bufferSize * 2;
+    final effectiveSizeMb = effectiveLiveBufferSize;
     final buffer = {
       'cache': 'yes',
       'demuxer-max-bytes': (effectiveSizeMb * 0x100000).toStringAsFixed(0),

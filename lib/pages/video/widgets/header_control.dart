@@ -43,6 +43,7 @@ import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
+import 'package:PiliPlus/utils/ios/device_state.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -664,6 +665,19 @@ class HeaderControlState extends State<HeaderControl>
   }) {
     final hwdec = player.getProperty('hwdec-current');
     final volume = player.getProperty('volume');
+    final renderSize = PlPlayerController.instance?.videoController?.rect.value;
+    final power = [
+      if (renderSize != null)
+        '渲染尺寸：${renderSize.width.toInt()}x${renderSize.height.toInt()}',
+      '视频编码：${player.getProperty('video-codec')}',
+      '视频帧率：${player.getProperty('container-fps')}',
+      '丢帧：解码 ${player.getProperty('decoder-frame-drop-count')}，'
+          '输出 ${player.getProperty('frame-drop-count')}',
+      '弹幕帧率上限：${LimitedTicker.maxFps == 0 ? '跟随屏幕' : LimitedTicker.maxFps}',
+      if (Platform.isIOS)
+        '温度：${IOSDeviceState.thermal.desc}，'
+            '低电量模式：${IOSDeviceState.isLowPowerMode ? '开' : '关'}',
+    ].join('\n');
     showDialog(
       context: context,
       builder: (context) {
@@ -738,6 +752,12 @@ class HeaderControlState extends State<HeaderControl>
                       title: const Text('hwdec'),
                       subtitle: Text(hwdec),
                       onTap: () => Utils.copyText('hwdec\n$hwdec'),
+                    ),
+                    ListTile(
+                      dense: true,
+                      title: const Text('发热相关'),
+                      subtitle: Text(power),
+                      onTap: () => Utils.copyText('hwdec：$hwdec\n$power'),
                     ),
                   ],
                 ),

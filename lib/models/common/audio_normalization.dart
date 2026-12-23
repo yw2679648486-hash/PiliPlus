@@ -124,8 +124,11 @@ mixin AudioNormalizationMixin {
   /// [volume] > 1.0 时返回防削波的增益滤镜串，否则返回 null。
   ///
   /// level=0 关闭 alimiter 的自动电平（不做归一化），limit=1 即 0dBFS。
+  ///
+  /// iOS 自带的 libmpv 没有编入 alimiter，套上滤镜增益不会生效，只能用 mpv
+  /// 自身的音量放大，音量过高时可能破音。
   static String? _boostAf(double volume) {
-    if (volume <= 1.0) return null;
+    if (volume <= 1.0 || Platform.isIOS) return null;
     // mpv 的音量是三次方曲线：gain = v^3
     final db = (60 * math.log(volume) / math.ln10 * 2).round() / 2;
     final gain = math.pow(10, db / 20).toDouble();

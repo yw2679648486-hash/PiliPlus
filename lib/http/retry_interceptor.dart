@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show HttpHeaders, SocketException;
 
 import 'package:dio/dio.dart';
 import 'package:http2/http2.dart';
@@ -9,6 +10,25 @@ class RetryInterceptor extends Interceptor {
   final int _delay;
 
   RetryInterceptor(this._client, this._count, this._delay);
+
+  /// Whether sending the request again can't make the server handle it twice.
+  static bool _isSafeToRetry(DioException err) {
+    switch (err.requestOptions.method.toUpperCase()) {
+      case 'GET' || 'HEAD':
+        return true;
+    }
+    // The connection was never established.
+    return err.type == DioExceptionType.connectionTimeout ||
+        (err.type == DioExceptionType.connectionError &&
+            err.error is SocketException);
+  }
+
+  /// A [FormData] can only be sent once.
+  static void _renewData(RequestOptions options) {
+    if (options.data case final FormData data when data.isFinalized) {
+      options.data = data.clone();
+    }
+  }
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
@@ -27,12 +47,24 @@ class RetryInterceptor extends Interceptor {
               uri = options.uri.resolveUri(uri);
               redirectUrl = uri.toString();
             }
+            final origin = options.uri;
             (options..path = redirectUrl).maxRedirects--;
+            if (origin.host != uri.host ||
+                (origin.scheme == 'https' && uri.scheme != 'https')) {
+              // The account's interceptor adds the cookies of the new host.
+              options.headers.removeWhere(
+                (key, _) => const {
+                  HttpHeaders.cookieHeader,
+                  HttpHeaders.authorizationHeader,
+                }.contains(key.toLowerCase()),
+              );
+            }
             if (status == 303) {
               options
                 ..data = null
                 ..method = 'GET';
             }
+            _renewData(options);
             _client
                 .fetch(options)
                 .then(
@@ -57,6 +89,7 @@ class RetryInterceptor extends Interceptor {
         case DioExceptionType.sendTimeout:
         case DioExceptionType.unknown:
           if ((err.requestOptions.extra['_rt'] ??= 0) < _count &&
+              _isSafeToRetry(err) &&
               err.error
                   is! TransportConnectionException // 网络中断, 此时请求可能已经被服务器所接收
                   ) {
@@ -64,10 +97,13 @@ class RetryInterceptor extends Interceptor {
               Duration(
                 milliseconds: ++err.requestOptions.extra['_rt'] * _delay,
               ),
-              () => _client
-                  .fetch(err.requestOptions)
-                  .then(handler.resolve)
-                  .onError<DioException>((error, _) => handler.reject(error)),
+              () {
+                _renewData(err.requestOptions);
+                _client
+                    .fetch(err.requestOptions)
+                    .then(handler.resolve)
+                    .onError<DioException>((error, _) => handler.reject(error));
+              },
             );
           } else {
             handler.next(err);

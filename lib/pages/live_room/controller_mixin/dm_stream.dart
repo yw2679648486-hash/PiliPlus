@@ -45,6 +45,10 @@ mixin _LiveDMStreamMixin
     });
   }
 
+  static List<String> _dmServers(LiveDmInfoData info) => info.hostList
+      .map((host) => 'wss://${host.host}:${host.wssPort}/sub')
+      .toList();
+
   Future<void> initDm(LiveDmInfoData info) async {
     if (info.hostList.isEmpty) return;
     _msgStream =
@@ -52,9 +56,18 @@ mixin _LiveDMStreamMixin
             streamToken: info.token,
             roomId: roomId,
             uid: Accounts.heartbeat.mid,
-            servers: info.hostList
-                .map((host) => 'wss://${host.host}:${host.wssPort}/sub')
-                .toList(),
+            servers: _dmServers(info),
+            onRefreshToken: () async {
+              final res = await LiveHttp.liveRoomGetDanmakuToken(
+                roomId: roomId,
+              );
+              if (res case Success(:final response)
+                  when response.hostList.isNotEmpty) {
+                dmInfo = response;
+                return (token: response.token, servers: _dmServers(response));
+              }
+              return null;
+            },
           )
           ..addEventListener(_danmakuListener)
           ..init();
