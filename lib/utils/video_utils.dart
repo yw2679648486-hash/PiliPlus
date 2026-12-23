@@ -52,7 +52,8 @@ abstract final class VideoUtils {
     if (defaultCDNService == CDNService.baseUrl) {
       return urls.first;
     }
-    if (defaultCDNService == CDNService.akamai) {
+    if (defaultCDNService == CDNService.auto ||
+        defaultCDNService == CDNService.akamai) {
       defaultCDNService = CDNService.backupUrl;
     }
 

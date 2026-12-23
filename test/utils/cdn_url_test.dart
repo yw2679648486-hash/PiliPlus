@@ -98,4 +98,20 @@ void main() {
     expect(VideoUtils.getCdnUrl([lookalike]), lookalike);
     expect(VideoUtils.getCdnUrl([lookalike, cosov]), cosov);
   });
+
+  test('the automatic choice falls back to the URL of Bilibili', () {
+    expect(
+      VideoUtils.getCdnUrl(
+        [akamai, cosov],
+        defaultCDNService: CDNService.auto,
+      ),
+      cosov,
+    );
+  });
+
+  test('names the line of a URL', () {
+    expect(CDNService.describe(cosov), CDNService.cosov.desc);
+    expect(CDNService.describe(mcdn), 'example');
+    expect(CDNService.describe(''), '未知');
+  });
 }

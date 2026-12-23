@@ -4,6 +4,7 @@
 //https://github.com/yujincheng08/BiliRoaming/blob/master/app/src/main/res/values/arrays.xml
 
 enum CDNService {
+  auto('自动选择（推荐）'),
   baseUrl('基础URL（不推荐）'),
   backupUrl('备用URL'),
   ali('ali（阿里云）', 'upos-sz-mirrorali.bilivideo.com'),
@@ -31,6 +32,16 @@ enum CDNService {
   final String? host;
 
   const CDNService(this.desc, [this.host]);
+
+  /// The line that [url] uses.
+  static String describe(String url) {
+    final host = Uri.tryParse(url)?.host;
+    if (host == null || host.isEmpty) return '未知';
+    for (final line in values) {
+      if (line.host == host) return line.desc;
+    }
+    return host.split('.').first;
+  }
 }
 
 // from https://rec.danmuji.org/dev/cdn-info/

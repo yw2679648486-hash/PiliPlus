@@ -653,7 +653,11 @@ class HeaderControlState extends State<HeaderControl>
                     dense: true,
                     title: const Text('播放信息', style: titleStyle),
                     leading: const Icon(Icons.info_outline, size: 20),
-                    onTap: () => showPlayerInfo(context, player: player),
+                    onTap: () => showPlayerInfo(
+                      context,
+                      player: player,
+                      line: videoDetailCtr.lineInfo,
+                    ),
                   ),
                 ListTile(
                   dense: true,
@@ -679,6 +683,7 @@ class HeaderControlState extends State<HeaderControl>
   static Future<void> showPlayerInfo(
     BuildContext context, {
     required NativePlayer player,
+    String? line,
   }) async {
     final controller = PlPlayerController.instance;
     final (nowPlaying, frameProcessors, interpolation) = await (
@@ -791,6 +796,13 @@ class HeaderControlState extends State<HeaderControl>
                       subtitle: Text(power),
                       onTap: () => Utils.copyText('hwdec：$hwdec\n$power'),
                     ),
+                    if (line != null)
+                      ListTile(
+                        dense: true,
+                        title: const Text('播放线路'),
+                        subtitle: Text(line),
+                        onTap: () => Utils.copyText('播放线路\n$line'),
+                      ),
                     if (nowPlaying != null)
                       ListTile(
                         dense: true,

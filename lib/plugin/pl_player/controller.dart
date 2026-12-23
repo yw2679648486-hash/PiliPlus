@@ -42,6 +42,7 @@ import 'package:PiliPlus/utils/extension/box_ext.dart';
 import 'package:PiliPlus/utils/extension/native_geometry_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
+import 'package:PiliPlus/utils/cdn/stall_detector.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
@@ -717,6 +718,32 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// Last non-zero playback position; mpv reports zero after a failed read.
   Duration _lastPosition = Duration.zero;
 
+  /// Called when the video isn't loaded fast enough.
+  Future<void> Function(Duration position, {required bool isLoading})?
+  _onStalled;
+  bool _isHandlingStall = false;
+  late final _stallDetector = StallDetector(onStalled: _handleStall);
+
+  Future<void> _handleStall({required bool isLoading}) async {
+    final callback = _onStalled;
+    if (callback == null ||
+        _isHandlingStall ||
+        _processing ||
+        _isPlayUrlExpired) {
+      return;
+    }
+    _isHandlingStall = true;
+    try {
+      final position = _videoPlayerController?.state.position ?? Duration.zero;
+      await callback(
+        position > Duration.zero ? position : _lastPosition,
+        isLoading: isLoading,
+      );
+    } finally {
+      _isHandlingStall = false;
+    }
+  }
+
   bool get _isPlayUrlExpired =>
       _onPlayUrlExpired != null &&
       _playUrlDeadline != null &&
@@ -779,6 +806,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     bool autoFullScreenFlag = false,
     int? rotate,
     Future<void> Function(Duration position)? onPlayUrlExpired,
+    Future<void> Function(Duration position, {required bool isLoading})?
+    onStalled,
   }) async {
     try {
       _processing = true;
@@ -790,6 +819,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               dataSource.videoSource,
               dataSource.audioSource,
             ]);
+      _onStalled = dataSource is NetworkSource && !isLive ? onStalled : null;
+      _stallDetector.reset();
       _lastPosition = seekTo ?? Duration.zero;
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
@@ -1315,6 +1346,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           _updateIOSPip();
         }
 
+        _stallDetector.onLoading(playing && player.state.buffering);
+
         for (final element in _statusListeners) {
           element(playing ? .playing : .paused);
         }
@@ -1370,6 +1403,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
+        _stallDetector.onLoading(buffering && player.state.playing);
         // needs new data but the URL has expired (e.g. a long video played
         // past the deadline, or a seek after it): any new request will fail
         if (buffering && player.state.playing && _isPlayUrlExpired) {
@@ -1413,10 +1447,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             //tcp: ffurl_read returned 0xdfb9b0bb
             //tcp: ffurl_read returned 0xffffff99
             event.startsWith('tcp: ffurl_read returned ')) {
+          if (isBuffering.value && buffered.value == 0) {
+            _handleStall(isLoading: true);
+          }
+          final failed = dataSource;
           EasyThrottle.throttle(
             'controllerStream.error.listen',
             const Duration(milliseconds: 10000),
             () => Timer(const Duration(milliseconds: 3000), () {
+              // Another line is being tried, or was opened.
+              if (_isHandlingStall || !identical(failed, dataSource)) {
+                return;
+              }
               // if (kDebugMode) {
               //   debugPrint("isBuffering.value: ${isBuffering.value}");
               // }
@@ -1478,6 +1520,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _liveRetryTimer = null;
     _liveFailures = 0;
     _stopIOSListeners();
+    _stallDetector.reset();
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;
@@ -1490,6 +1533,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _heartDuration = position.inSeconds;
 
     danmakuController?.clear();
+    _stallDetector.onJump();
     _lastPosition = position;
     try {
       await _videoPlayerController?.seek(position);

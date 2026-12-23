@@ -151,6 +151,10 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
   Future<void> _testAllCdnServices(BaseItem videoItem) async {
     for (final item in CDNService.values) {
       if (!mounted) break;
+      if (item == CDNService.auto) {
+        _cdnResList[item.index].value = '打开视频时测速，播放卡顿时自动换线';
+        continue;
+      }
       await _testSingleCdn(item, videoItem);
     }
   }
