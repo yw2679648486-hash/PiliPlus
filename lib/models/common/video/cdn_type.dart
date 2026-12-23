@@ -37,11 +37,14 @@ enum CDNService {
   static String describe(String url) {
     final host = Uri.tryParse(url)?.host;
     if (host == null || host.isEmpty) return '未知';
+    if (host == '127.0.0.1') return 'akamai（Akamai海外，本机中转）';
     for (final line in values) {
       if (line.host == host) return line.desc;
     }
     return host.split('.').first;
   }
+
+  static String shortNameOf(String url) => describe(url).split('（').first;
 }
 
 // from https://rec.danmuji.org/dev/cdn-info/

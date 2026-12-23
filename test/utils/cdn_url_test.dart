@@ -40,9 +40,19 @@ void main() {
     expect(VideoUtils.getCdnUrl([mcdn, akamai, cosov]), cosov);
   });
 
-  test('a relay is preferred over Akamai', () {
-    final url = VideoUtils.getCdnUrl([akamai, mcdn]);
-    expect(Uri.parse(url).queryParameters['url'], mcdn);
+  test('Akamai is moved to a mirror rather than using other hosts', () {
+    final uri = Uri.parse(VideoUtils.getCdnUrl([mcdn, akamai]));
+    expect(uri.host, CDNService.cosov.host);
+    expect(uri.queryParameters['upsig'], 'akamai-signature');
+  });
+
+  test('the port of the original host is not kept', () {
+    final uri = Uri.parse(
+      VideoUtils.getCdnUrl([
+        'http://xy1x2x3x4xy.mcdn.bilivideo.cn:4483/upgcxcode/01/v.m4s?os=mcdn',
+      ], defaultCDNService: CDNService.cosov),
+    );
+    expect(uri.origin, 'https://${CDNService.cosov.host}');
   });
 
   test('Akamai is replaced even when there is nothing else', () {
