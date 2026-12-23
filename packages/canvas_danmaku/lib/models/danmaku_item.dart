@@ -16,8 +16,8 @@ class DanmakuItem<T> {
   /// 弹幕水平方向位置
   double xPosition;
 
-  /// 上次绘制时间
-  int? drawTick;
+  /// 上次绘制时间 (毫秒)
+  double? drawTick;
 
   /// 弹幕布局缓存
   ui.Image? image;

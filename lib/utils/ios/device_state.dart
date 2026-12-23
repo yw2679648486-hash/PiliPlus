@@ -5,6 +5,7 @@ import 'package:canvas_danmaku/canvas_danmaku.dart' show LimitedTicker;
 import 'package:flutter/foundation.dart'
     show kDebugMode, debugPrint, visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 /// `ProcessInfo.ThermalState`
 enum ThermalState {
@@ -27,8 +28,12 @@ enum ThermalState {
 abstract final class IOSDeviceState {
   static const _channel = MethodChannel('com.example.piliplus/device_state');
 
-  /// Danmaku frame rate while [shouldSavePower].
-  static const powerSavingDanmakuFps = 30;
+  /// Danmaku frame rate while the device [isHot].
+  ///
+  /// Moving text is smeared by the distance it covers in a frame, 40 is clearly
+  /// better than 30 for little more. Displays that can't show it evenly fall
+  /// back to a lower rate.
+  static const hotDanmakuFps = 40;
 
   static ThermalState thermal = ThermalState.nominal;
   static bool isLowPowerMode = false;
@@ -46,6 +51,52 @@ abstract final class IOSDeviceState {
     }
   }
 
+  /// Tells whether iOS can open the app from the Now Playing card (lock screen,
+  /// Control Center, Dynamic Island), `null` if unknown.
+  static Future<String?> nowPlayingInfo() async {
+    if (!Platform.isIOS) return null;
+    try {
+      final signed = await _channel.invokeMethod<String>('signedBundleId');
+      if (signed == null) return null;
+      final info = await PackageInfo.fromPlatform();
+      return describeSigning(signed: signed, bundle: info.packageName);
+    } catch (e) {
+      if (kDebugMode) debugPrint('nowPlayingInfo: $e');
+      return null;
+    }
+  }
+
+  /// Support for the frame interpolation and super resolution of the system.
+  static Future<String?> frameProcessorInfo() async {
+    if (!Platform.isIOS) return null;
+    try {
+      return describeFrameProcessors(
+        await _channel.invokeMethod<Map>('frameProcessors'),
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('frameProcessorInfo: $e');
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  static String describeFrameProcessors(Map? supported) {
+    if (supported == null) return '需要 iOS 26 或更高版本';
+    String desc(String key) => supported[key] == true ? '支持' : '不支持';
+    return '插帧：${desc('interpolation')}，'
+        '超分：${desc('superResolution')}（应用尚未使用）';
+  }
+
+  @visibleForTesting
+  static String describeSigning({
+    required String signed,
+    required String bundle,
+  }) => signed == bundle
+      ? '签名正常（$bundle）'
+      : '签名与应用不一致，点击通知栏或锁屏的播放卡片可能打不开应用\n'
+            '签名 ID：$signed\n应用 ID：$bundle\n'
+            '重签时请让两者相同';
+
   @visibleForTesting
   static void update(Map state) {
     thermal = ThermalState.fromIndex(state['thermal'] as int?);
@@ -62,14 +113,13 @@ abstract final class IOSDeviceState {
     final pref = Pref.danmakuMaxFps;
     LimitedTicker.maxFps = danmakuFps(
       pref: pref,
-      savePower: shouldSavePower,
+      // Low Power Mode already limits the display to 60Hz
+      isHot: isHot && Pref.autoPowerSaving,
     );
   }
 
   /// `0` means unlimited.
   @visibleForTesting
-  static int danmakuFps({required int pref, required bool savePower}) =>
-      savePower && (pref <= 0 || pref > powerSavingDanmakuFps)
-      ? powerSavingDanmakuFps
-      : pref;
+  static int danmakuFps({required int pref, required bool isHot}) =>
+      isHot && (pref <= 0 || pref > hotDanmakuFps) ? hotDanmakuFps : pref;
 }

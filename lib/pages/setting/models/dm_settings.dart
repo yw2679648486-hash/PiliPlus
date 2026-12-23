@@ -54,7 +54,7 @@ List<SettingsModel> get dmSettings => [
   if (Platform.isIOS)
     SwitchModel(
       title: '自动省电',
-      subtitle: '手机过热或开启低电量模式时，弹幕降到30帧，新打开的视频最高1080P',
+      subtitle: '手机过热时弹幕降到40帧；过热或开启低电量模式时，新打开的视频最高1080P',
       leading: const Icon(Icons.battery_saver_outlined),
       setKey: SettingBoxKey.autoPowerSaving,
       defaultVal: true,
@@ -84,7 +84,12 @@ Future<void> _showDmFpsDialog(
     builder: (context) => SelectDialog<int>(
       title: '弹幕帧率上限',
       value: Pref.danmakuMaxFps,
-      values: const [(30, '30帧'), (60, '60帧'), (0, '跟随屏幕刷新率')],
+      values: const [
+        (30, '30帧'),
+        (40, '40帧'),
+        (60, '60帧'),
+        (0, '跟随屏幕刷新率（最清晰）'),
+      ],
     ),
   );
   if (res != null) {

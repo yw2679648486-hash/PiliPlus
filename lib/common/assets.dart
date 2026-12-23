@@ -53,4 +53,16 @@ abstract final class Assets {
     'Anime4K_AutoDownscalePre_x4.glsl',
     'Anime4K_Upscale_CNN_x2_S.glsl',
   ];
+
+  static const mpvAnime4KShadersFast = [
+    'Anime4K_Clamp_Highlights.glsl',
+    'Anime4K_Restore_CNN_S.glsl',
+    'Anime4K_Upscale_CNN_x2_S.glsl',
+  ];
+
+  static const mpvFsrShaders = ['FSR.glsl'];
+
+  /// The neural network doubles low resolutions, FSR takes the rest: videos
+  /// that need less than that, and the last step to the size of the screen.
+  static const mpvGameShaders = ['FSRCNNX_x2_8-0-4-1.glsl', 'FSR.glsl'];
 }

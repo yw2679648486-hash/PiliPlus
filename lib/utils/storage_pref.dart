@@ -497,13 +497,19 @@ abstract final class Pref {
   static String get fallbackNormalization =>
       _setting.get(SettingBoxKey.fallbackNormalization, defaultValue: '0');
 
-  static SuperResolutionType get superResolutionType {
-    SuperResolutionType? superResolutionType;
-    final index = _setting.get(SettingBoxKey.superResolutionType);
-    if (index != null) {
-      superResolutionType = SuperResolutionType.values.elementAtOrNull(index);
-    }
-    return superResolutionType ?? SuperResolutionType.disable;
+  static SuperResolutionType get superResolutionType =>
+      _superResolutionType(SettingBoxKey.superResolutionType);
+
+  /// for videos other than anime
+  static SuperResolutionType get superResolutionTypeUgc =>
+      _superResolutionType(SettingBoxKey.superResolutionTypeUgc);
+
+  static SuperResolutionType _superResolutionType(String key) {
+    final int? index = _setting.get(key);
+    return index == null
+        ? SuperResolutionType.disable
+        : SuperResolutionType.values.elementAtOrNull(index) ??
+              SuperResolutionType.disable;
   }
 
   static bool get preInitPlayer =>

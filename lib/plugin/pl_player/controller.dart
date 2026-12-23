@@ -4,7 +4,6 @@ import 'dart:io' show Platform;
 import 'dart:math' show max, min;
 import 'dart:ui' as ui;
 
-import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -859,14 +858,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     return shadersDirPath = await AssetUtils.getOrCopy(
       'assets/shaders',
-      Assets.mpvAnime4KShaders.followedBy(Assets.mpvAnime4KShadersLite),
+      {for (final type in SuperResolutionType.values) ...type.shaders},
       path.join(appSupportDirPath, 'anime_shaders'),
     );
   }
 
   late final isAnim = _pgcType == 1 || _pgcType == 4;
   late final Rx<SuperResolutionType> superResolutionType =
-      (isAnim ? Pref.superResolutionType : SuperResolutionType.disable).obs;
+      (isAnim
+              ? Pref.superResolutionType
+              : isLive
+              ? SuperResolutionType.disable
+              : Pref.superResolutionTypeUgc)
+          .obs;
   Future<void> setShader([SuperResolutionType? type, NativePlayer? pp]) async {
     if (type == null) {
       type = superResolutionType.value;
@@ -877,30 +881,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
     }
     pp ??= _videoPlayerController!;
-    switch (type) {
-      case SuperResolutionType.disable:
-        return pp.command(const ['change-list', 'glsl-shaders', 'clr', '']);
-      case SuperResolutionType.efficiency:
-        return pp.command([
-          'change-list',
-          'glsl-shaders',
-          'set',
-          PathUtils.buildShadersAbsolutePath(
-            await copyShadersToExternalDirectory,
-            Assets.mpvAnime4KShadersLite,
-          ),
-        ]);
-      case SuperResolutionType.quality:
-        return pp.command([
-          'change-list',
-          'glsl-shaders',
-          'set',
-          PathUtils.buildShadersAbsolutePath(
-            await copyShadersToExternalDirectory,
-            Assets.mpvAnime4KShaders,
-          ),
-        ]);
+    if (type == SuperResolutionType.disable) {
+      return pp.command(const ['change-list', 'glsl-shaders', 'clr', '']);
     }
+    return pp.command([
+      'change-list',
+      'glsl-shaders',
+      'set',
+      PathUtils.buildShadersAbsolutePath(
+        await copyShadersToExternalDirectory,
+        type.shaders,
+      ),
+    ]);
   }
 
   Future<Player> _initPlayer() async {
@@ -980,7 +972,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         return;
       }
       _videoPlayerController = player;
-      if (isAnim && superResolutionType.value != .disable) {
+      if (superResolutionType.value != .disable) {
         await setShader();
       }
     }
@@ -1059,7 +1051,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   bool _redrawToggle = false;
 
-  /// Limits the size mpv renders at to what the screen can show.
+  /// Makes mpv render at the size the screen can show: less than that of large
+  /// videos, or more for super resolution.
   Future<void> updateRenderSize() async {
     if (!Platform.isIOS) return;
     final player = _videoPlayerController;
@@ -1075,10 +1068,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (params.rotate == 90 || params.rotate == 270) video = video.flipped;
 
     final fit = videoFit.value;
-    // The shaders upscale the video, which needs the original size.
-    final size = _isZoomedIn || superResolutionType.value != .disable
+    final size = _isZoomedIn && superResolutionType.value == .disable
         ? null
-        : limitRenderSize(
+        : renderSize(
             video: video,
             box: playerBox(
               view: WidgetsBinding
@@ -1093,6 +1085,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             ),
             fit: fit.boxFit,
             aspectRatio: fit.aspectRatio,
+            superResolution: superResolutionType.value != .disable,
+            zoomedIn: _isZoomedIn,
           );
     final future = controller.setSize(width: size?.width, height: size?.height);
     if (future == null) return;

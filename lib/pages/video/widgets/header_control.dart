@@ -265,6 +265,20 @@ class HeaderControlState extends State<HeaderControl>
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 14),
               children: [
+                if (PlatformUtils.isMobile)
+                  Obx(
+                    () => SwitchListTile(
+                      dense: true,
+                      secondary: const Icon(
+                        Icons.play_circle_outline,
+                        size: 20,
+                      ),
+                      title: const Text('后台播放', style: titleStyle),
+                      value: plPlayerController.continuePlayInBackground.value,
+                      onChanged: (_) =>
+                          plPlayerController.setContinuePlayInBackground(),
+                    ),
+                  ),
                 ListTile(
                   dense: true,
                   onTap: () {
@@ -485,18 +499,6 @@ class HeaderControlState extends State<HeaderControl>
                             );
                           },
                         ),
-                      if (PlatformUtils.isMobile)
-                        Obx(
-                          () => ActionRowLineItem(
-                            iconData: Icons.play_circle_outline,
-                            onTap:
-                                plPlayerController.setContinuePlayInBackground,
-                            text: " 后台播放 ",
-                            selectStatus: plPlayerController
-                                .continuePlayInBackground
-                                .value,
-                          ),
-                        ),
                     ],
                   ),
                 ),
@@ -659,14 +661,20 @@ class HeaderControlState extends State<HeaderControl>
     );
   }
 
-  static void showPlayerInfo(
+  static Future<void> showPlayerInfo(
     BuildContext context, {
     required NativePlayer player,
-  }) {
+  }) async {
+    final (nowPlaying, frameProcessors) = await (
+      IOSDeviceState.nowPlayingInfo(),
+      IOSDeviceState.frameProcessorInfo(),
+    ).wait;
+    if (!context.mounted) return;
     final hwdec = player.getProperty('hwdec-current');
     final volume = player.getProperty('volume');
     final renderSize = PlPlayerController.instance?.videoController?.rect.value;
     final power = [
+      '超分辨率：${PlPlayerController.instance?.superResolutionType.value.label}',
       if (renderSize != null)
         '渲染尺寸：${renderSize.width.toInt()}x${renderSize.height.toInt()}',
       '视频编码：${player.getProperty('video-codec')}',
@@ -759,6 +767,20 @@ class HeaderControlState extends State<HeaderControl>
                       subtitle: Text(power),
                       onTap: () => Utils.copyText('hwdec：$hwdec\n$power'),
                     ),
+                    if (nowPlaying != null)
+                      ListTile(
+                        dense: true,
+                        title: const Text('通知栏播放卡片'),
+                        subtitle: Text(nowPlaying),
+                        onTap: () => Utils.copyText(nowPlaying),
+                      ),
+                    if (frameProcessors != null)
+                      ListTile(
+                        dense: true,
+                        title: const Text('系统插帧和超分'),
+                        subtitle: Text(frameProcessors),
+                        onTap: () => Utils.copyText(frameProcessors),
+                      ),
                   ],
                 ),
               ),

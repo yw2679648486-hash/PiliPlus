@@ -25,6 +25,11 @@ abstract final class DmUtils {
   static const maxRasterizeSize = 8192.0;
 
   static double devicePixelRatio = 1;
+
+  /// Rounds a logical position to a physical pixel.
+  static double snap(double value) =>
+      (value * devicePixelRatio).roundToDouble() / devicePixelRatio;
+
   static final Paint _selfSendPaint = Paint()
     ..style = PaintingStyle.stroke
     ..color = _green;

@@ -67,8 +67,10 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>> {
 
   late final LimitedTicker _ticker;
   ValueListenable<TickerModeData>? _tickerModeNotifier;
-  late final ValueNotifier<int> _notifier;
-  late int _lastTick = 0;
+
+  /// 弹幕时间 (毫秒)。保留小数，否则每帧移动的距离会忽大忽小
+  late final ValueNotifier<double> _notifier;
+  double _lastTick = 0;
 
   /// 运行状态
   bool _running = true;
@@ -156,7 +158,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>> {
 
   int _time = 0;
   void _tick(Duration elapsed) {
-    _notifier.value = elapsed.inMilliseconds + _lastTick;
+    _notifier.value = elapsed.inMicroseconds / 1000 + _lastTick;
     if (_time++ > 10) {
       _time = 0;
       _lazyTick(_notifier.value);
@@ -485,7 +487,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>> {
   }
 
   @pragma("vm:prefer-inline")
-  void _lazyTick(int tick) {
+  void _lazyTick(double tick) {
     // 移除屏幕外滚动弹幕
     for (var i in _scrollDanmakuItems) {
       i.removeWhereUnsafe(

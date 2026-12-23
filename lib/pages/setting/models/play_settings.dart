@@ -63,11 +63,30 @@ List<SettingsModel> get playSettings => [
       onTap: audioNormalization,
     ),
   NormalModel(
-    title: '超分辨率',
+    title: '番剧超分辨率',
     leading: const Icon(Icons.stay_current_landscape_outlined),
     getSubtitle: () =>
-        '当前:「${Pref.superResolutionType.label}」\n默认设置对番剧生效, 其他视频默认关闭\n超分辨率需要启用硬件解码, 若启用硬件解码后仍然不生效, 尝试切换硬件解码器为 auto-copy',
-    onTap: _showSuperResolutionDialog,
+        '当前:「${Pref.superResolutionType.label}」\n超分辨率会增加发热和耗电, 需要启用硬件解码, 若启用硬件解码后仍然不生效, 尝试切换硬件解码器为 auto-copy',
+    onTap: (context, setState) => _showSuperResolutionDialog(
+      context,
+      setState,
+      title: '番剧超分辨率',
+      value: Pref.superResolutionType,
+      key: SettingBoxKey.superResolutionType,
+    ),
+  ),
+  NormalModel(
+    title: '其他视频超分辨率',
+    leading: const Icon(Icons.stay_primary_landscape_outlined),
+    getSubtitle: () =>
+        '当前:「${Pref.superResolutionTypeUgc.label}」\n对番剧和直播以外的视频生效, 也可在播放时单独选择',
+    onTap: (context, setState) => _showSuperResolutionDialog(
+      context,
+      setState,
+      title: '其他视频超分辨率',
+      value: Pref.superResolutionTypeUgc,
+      key: SettingBoxKey.superResolutionTypeUgc,
+    ),
   ),
   const SwitchModel(
     title: '自动播放',
@@ -549,21 +568,21 @@ Future<void> showVolumeDialog(
 
 Future<void> _showSuperResolutionDialog(
   BuildContext context,
-  VoidCallback setState,
-) async {
+  VoidCallback setState, {
+  required String title,
+  required SuperResolutionType value,
+  required String key,
+}) async {
   final res = await showDialog<SuperResolutionType>(
     context: context,
     builder: (context) => SelectDialog<SuperResolutionType>(
-      title: '超分辨率',
-      value: Pref.superResolutionType,
+      title: title,
+      value: value,
       values: SuperResolutionType.values.map((e) => (e, e.label)).toList(),
     ),
   );
   if (res != null) {
-    await GStorage.setting.put(
-      SettingBoxKey.superResolutionType,
-      res.index,
-    );
+    await GStorage.setting.put(key, res.index);
     setState();
   }
 }

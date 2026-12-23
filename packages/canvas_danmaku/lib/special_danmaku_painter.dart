@@ -6,7 +6,7 @@ import 'package:canvas_danmaku/models/danmaku_content_item.dart';
 import 'package:canvas_danmaku/models/danmaku_item.dart';
 import 'package:canvas_danmaku/utils/utils.dart';
 import 'package:flutter/animation.dart' show Tween, ConstantTween;
-import 'package:flutter/rendering.dart' show Canvas, Size, Paint, Offset, Rect;
+import 'package:flutter/rendering.dart' show Canvas, FilterQuality, Paint, Size;
 
 final class SpecialDanmakuPainter extends BaseDanmakuPainter {
   List<DanmakuItem> danmakuItems;
@@ -22,7 +22,7 @@ final class SpecialDanmakuPainter extends BaseDanmakuPainter {
     super.batchThreshold,
   });
 
-  static final _paint = Paint();
+  static final _paint = Paint()..filterQuality = FilterQuality.low;
 
   void paintDanmaku(ui.Canvas canvas, ui.Size size, DanmakuItem item) {
     final elapsed = tick - (item.drawTick ??= tick);
@@ -40,7 +40,7 @@ final class SpecialDanmakuPainter extends BaseDanmakuPainter {
     DanmakuItem dm,
     SpecialDanmakuContentItem item,
     Size size,
-    int elapsed,
+    double elapsed,
   ) {
     // 透明度动画
     final color = item.alphaTween == null
@@ -72,7 +72,7 @@ final class SpecialDanmakuPainter extends BaseDanmakuPainter {
     dx += item.rect.left;
     dy += item.rect.top;
 
-    paintImg(
+    BaseDanmakuPainter.drawImage(
       canvas,
       dm.image ??= DmUtils.recordSpecialDanmakuImg(
         content: item,
@@ -85,29 +85,6 @@ final class SpecialDanmakuPainter extends BaseDanmakuPainter {
       item.rect.height,
       _paint..color = color,
     );
-  }
-
-  void paintImg(
-    ui.Canvas canvas,
-    ui.Image image,
-    double dx,
-    double dy,
-    double imgW,
-    double imgH,
-    Paint paint,
-  ) {
-    if (image.width == imgW.ceil()) {
-      canvas.drawImage(image, Offset(dx, dy), paint);
-    } else {
-      final src = Rect.fromLTWH(
-        0,
-        0,
-        image.width.toDouble(),
-        image.height.toDouble(),
-      );
-      final dst = Rect.fromLTWH(dx, dy, imgW, imgH);
-      canvas.drawImageRect(image, src, dst, paint);
-    }
   }
 
   @override

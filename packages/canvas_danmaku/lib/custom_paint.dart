@@ -62,7 +62,7 @@ class _RenderCustomPaint extends RenderCustomPaint {
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    super.paint(context, offset + const Offset(0.0, 4.0));
+    super.paint(context, offset + Offset(0.0, DmUtils.snap(4.0)));
   }
 
   @override
