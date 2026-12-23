@@ -1,3 +1,4 @@
+import 'dart:async' show StreamController;
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -34,6 +35,11 @@ abstract final class IOSDeviceState {
   /// better than 30 for little more. Displays that can't show it evenly fall
   /// back to a lower rate.
   static const hotDanmakuFps = 40;
+
+  static final _changes = StreamController<void>.broadcast();
+
+  /// Emits when [shouldSavePower] may have changed.
+  static Stream<void> get changes => _changes.stream;
 
   static ThermalState thermal = ThermalState.nominal;
   static bool isLowPowerMode = false;
@@ -84,7 +90,7 @@ abstract final class IOSDeviceState {
     if (supported == null) return '需要 iOS 26 或更高版本';
     String desc(String key) => supported[key] == true ? '支持' : '不支持';
     return '插帧：${desc('interpolation')}，'
-        '超分：${desc('superResolution')}（应用尚未使用）';
+        '超分：${desc('superResolution')}';
   }
 
   @visibleForTesting
@@ -102,6 +108,7 @@ abstract final class IOSDeviceState {
     thermal = ThermalState.fromIndex(state['thermal'] as int?);
     isLowPowerMode = state['lowPower'] as bool? ?? false;
     applyDanmakuFps();
+    _changes.add(null);
   }
 
   static bool get isHot => thermal.index >= ThermalState.serious.index;

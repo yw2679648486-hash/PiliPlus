@@ -14,6 +14,9 @@ const _maxZoomedSide = 3840;
 /// With [superResolution], small videos are rendered larger, up to twice their
 /// size. The shaders compare the size of the video with this one, and skip
 /// upscaling when it isn't larger.
+///
+/// With [maxPixels], for frame interpolation, the size is always given and both
+/// sides are even.
 ({int width, int height})? renderSize({
   required Size video,
   required Size box,
@@ -21,6 +24,7 @@ const _maxZoomedSide = 3840;
   double? aspectRatio,
   bool superResolution = false,
   bool zoomedIn = false,
+  int? maxPixels,
 }) {
   if (video.isEmpty || box.isEmpty) return null;
   final ratio = aspectRatio ?? video.aspectRatio;
@@ -56,6 +60,14 @@ const _maxZoomedSide = 3840;
       );
     }
     scale = math.min(scale, _maxUpscale);
+  }
+  if (maxPixels != null) {
+    scale = math.min(
+      zoomedIn || scale > 0.9 ? 1 : scale,
+      math.sqrt(maxPixels / (video.width * video.height)),
+    );
+    int even(double side) => math.max(2, (side * scale / 2 + 0.01).floor() * 2);
+    return (width: even(video.width), height: even(video.height));
   }
   // Not worth resampling for a few percent.
   if (scale > 0.9 && (!superResolution || scale < 1.05)) return null;

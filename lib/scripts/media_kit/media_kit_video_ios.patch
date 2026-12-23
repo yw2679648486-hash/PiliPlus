@@ -1,0 +1,345 @@
+diff --git a/media_kit_video/common/darwin/Classes/plugin/MediaKitVideoPlugin.swift b/media_kit_video/common/darwin/Classes/plugin/MediaKitVideoPlugin.swift
+index f5f9a29..17b2107 100644
+--- a/media_kit_video/common/darwin/Classes/plugin/MediaKitVideoPlugin.swift
++++ b/media_kit_video/common/darwin/Classes/plugin/MediaKitVideoPlugin.swift
+@@ -61,6 +61,23 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
+       handleEnterNativeFullscreenMethodCall(call.arguments, result)
+     case "Utils.ExitNativeFullscreen":
+       handleExitNativeFullscreenMethodCall(call.arguments, result)
++    #if os(iOS)
++      case "VideoOutputManager.SetFrameInterpolation":
++        let args = call.arguments as? [String: Any]
++        if let handle = (args?["handle"] as? String).flatMap({ Int64($0) }) {
++          videoOutputManager.setFrameInterpolation(
++            handle: handle,
++            enabled: args?["enabled"] as? Bool ?? false
++          )
++        }
++        result(nil)
++      case "VideoOutputManager.FrameInterpolationInfo":
++        let args = call.arguments as? [String: Any]
++        let handle = (args?["handle"] as? String).flatMap { Int64($0) }
++        result(
++          handle.flatMap { videoOutputManager.frameInterpolationInfo(handle: $0) }
++        )
++    #endif
+     default:
+       result(FlutterMethodNotImplemented)
+     }
+diff --git a/media_kit_video/common/darwin/Classes/plugin/VideoOutput.swift b/media_kit_video/common/darwin/Classes/plugin/VideoOutput.swift
+index 9441c7e..012d365 100644
+--- a/media_kit_video/common/darwin/Classes/plugin/VideoOutput.swift
++++ b/media_kit_video/common/darwin/Classes/plugin/VideoOutput.swift
+@@ -32,6 +32,9 @@ public class VideoOutput: NSObject {
+   private var width: Int64?
+   private var height: Int64?
+   private var texture: ResizableTextureProtocol!
++  #if os(iOS)
++    private var textureHW: TextureHW?
++  #endif
+   private var textureId: Int64 = -1
+   private var currentSize: CGSize = CGSize.zero
+   private var disposed: Bool = false
+@@ -73,6 +76,55 @@ public class VideoOutput: NSObject {
+     }
+   }
+ 
++  #if os(iOS)
++    public func setFrameInterpolation(_ enabled: Bool) {
++      worker.enqueue {
++        self._setFrameInterpolation(enabled)
++      }
++    }
++
++    public var frameInterpolationInfo: [String: Any]? {
++      return textureHW?.interpolator?.info
++    }
++
++    private func _setFrameInterpolation(_ enabled: Bool) {
++      // Software rendering is too slow anyway.
++      guard let textureHW = textureHW,
++        enabled != (textureHW.interpolator != nil)
++      else { return }
++
++      if enabled {
++        textureHW.setInterpolator(
++          FrameInterpolator(
++            makeSession: SystemInterpolation.makeSession,
++            onPresent: { [weak self] in
++              guard let that = self else { return }
++              that.registry.textureFrameAvailable(that.textureId)
++            },
++            onDelayChanged: { [weak self] delay in
++              self?.setAudioDelay(delay)
++            }
++          )
++        )
++      } else {
++        textureHW.setInterpolator(nil)
++        setAudioDelay(0)
++      }
++      if currentSize != CGSize.zero {
++        texture.resize(currentSize)
++      }
++    }
++
++    // The worker stops before mpv is destroyed.
++    private func setAudioDelay(_ delay: Double) {
++      worker.enqueue { [weak self] in
++        guard let that = self else { return }
++        var delay = delay
++        mpv_set_property(that.handle, "audio-delay", MPV_FORMAT_DOUBLE, &delay)
++      }
++    }
++  #endif
++
+   private func _init() {
+     let enableHardwareAcceleration =
+       VideoOutput.isSimulator ? false : enableHardwareAcceleration
+@@ -88,18 +140,20 @@ public class VideoOutput: NSObject {
+     }
+ 
+     if enableHardwareAcceleration {
+-      texture = SafeResizableTexture(
+-        TextureHW(
+-          handle: handle,
+-          // Use `weak self` to prevent memory leaks
+-          updateCallback: { [weak self]() in
+-            guard let that = self else {
+-              return
+-            }
+-            that.updateCallback()
++      let textureHW = TextureHW(
++        handle: handle,
++        // Use `weak self` to prevent memory leaks
++        updateCallback: { [weak self]() in
++          guard let that = self else {
++            return
+           }
+-        )
++          that.updateCallback()
++        }
+       )
++      texture = SafeResizableTexture(textureHW)
++      #if os(iOS)
++        self.textureHW = textureHW
++      #endif
+     } else {
+       texture = SafeResizableTexture(
+         TextureSW(
+@@ -170,6 +224,12 @@ public class VideoOutput: NSObject {
+     }
+ 
+     texture.render(size)
++    #if os(iOS)
++      // It tells by itself when to show a frame.
++      if textureHW?.interpolator != nil {
++        return
++      }
++    #endif
+     DispatchQueue.main.sync { [weak self] in
+       guard let that = self else { return }
+       // Textures must be marked as available from the main thread
+diff --git a/media_kit_video/common/darwin/Classes/plugin/VideoOutputManager.swift b/media_kit_video/common/darwin/Classes/plugin/VideoOutputManager.swift
+index 0536a2b..ae6dd39 100644
+--- a/media_kit_video/common/darwin/Classes/plugin/VideoOutputManager.swift
++++ b/media_kit_video/common/darwin/Classes/plugin/VideoOutputManager.swift
+@@ -43,6 +43,16 @@ public class VideoOutputManager: NSObject {
+     )
+   }
+ 
++  #if os(iOS)
++    public func setFrameInterpolation(handle: Int64, enabled: Bool) {
++      self.videoOutputs[handle]?.setFrameInterpolation(enabled)
++    }
++
++    public func frameInterpolationInfo(handle: Int64) -> [String: Any]? {
++      return self.videoOutputs[handle]?.frameInterpolationInfo
++    }
++  #endif
++
+   public func destroy(
+     handle: Int64
+   ) {
+diff --git a/media_kit_video/ios/Classes/plugin/TextureHW.swift b/media_kit_video/ios/Classes/plugin/TextureHW.swift
+index a3c3acd..3fb9035 100644
+--- a/media_kit_video/ios/Classes/plugin/TextureHW.swift
++++ b/media_kit_video/ios/Classes/plugin/TextureHW.swift
+@@ -13,6 +13,14 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
+     objects: [],
+     skipCheckArgs: true
+   )
++  private let interpolatorLock = NSLock()
++  private var _interpolator: FrameInterpolator?
++  // Shown until there is a frame of the current size.
++  private var heldBuffer: CVPixelBuffer?
++  // Used instead of `textureContexts` while interpolating. Only the rendering
++  // thread refers to them, since deleting one uses the OpenGL context.
++  private var interpolationContexts = [TextureGLESContext]()
++  private var freeContexts = FreeList(count: 0)
+ 
+   init(
+     handle: OpaquePointer,
+@@ -29,6 +37,7 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
+   }
+ 
+   deinit {
++    _interpolator?.invalidate()
+     disposePixelBuffer()
+     disposeMPV()
+     OpenGLESHelpers.deleteTextureCache(textureCache)
+@@ -41,12 +50,36 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
+   }
+ 
+   public func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
+-    let textureContext = textureContexts.current
+-    if textureContext == nil {
+-      return nil
++    interpolatorLock.lock()
++    let interpolator = _interpolator
++    let heldBuffer = self.heldBuffer
++    interpolatorLock.unlock()
++
++    let buffer =
++      interpolator?.current ?? textureContexts.current?.pixelBuffer
++      ?? heldBuffer
++    return buffer.map { Unmanaged.passRetained($0) }
++  }
++
++  var interpolator: FrameInterpolator? {
++    interpolatorLock.lock()
++    defer {
++      interpolatorLock.unlock()
+     }
+ 
+-    return Unmanaged.passRetained(textureContext!.pixelBuffer)
++    return _interpolator
++  }
++
++  // Must be called on the thread that renders, and followed by a resize, since
++  // the number of frame buffers depends on it.
++  func setInterpolator(_ interpolator: FrameInterpolator?) {
++    let old = self.interpolator
++    let buffer = old?.invalidate() ?? textureContexts.current?.pixelBuffer
++
++    interpolatorLock.lock()
++    _interpolator = interpolator
++    heldBuffer = buffer ?? heldBuffer
++    interpolatorLock.unlock()
+   }
+ 
+   private func initMPV() {
+@@ -120,34 +153,40 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
+   private func createPixelBuffer(_ size: CGSize) {
+     disposePixelBuffer()
+ 
+-    textureContexts.reinit(
+-      objects: [
+-        TextureGLESContext(
+-          context: context,
+-          textureCache: textureCache,
+-          size: size
+-        ),
+-        TextureGLESContext(
+-          context: context,
+-          textureCache: textureCache,
+-          size: size
+-        ),
+-        TextureGLESContext(
+-          context: context,
+-          textureCache: textureCache,
+-          size: size
+-        ),
+-      ],
+-      skipCheckArgs: true
+-    )
++    // Interpolation keeps frames for longer than it takes to render the next.
++    let isInterpolating = interpolator != nil
++    let contexts = (0..<(isInterpolating ? 6 : 3)).map { _ in
++      TextureGLESContext(
++        context: context,
++        textureCache: textureCache,
++        size: size
++      )
++    }
++    if isInterpolating {
++      interpolationContexts = contexts
++      // Frames rendered before go back to the old list.
++      freeContexts = FreeList(count: contexts.count)
++    } else {
++      textureContexts.reinit(objects: contexts, skipCheckArgs: true)
++    }
+   }
+ 
+   private func disposePixelBuffer() {
+     textureContexts.reinit(objects: [], skipCheckArgs: true)
++    interpolationContexts = []
+   }
+ 
+   public func render(_ size: CGSize) {
+-    let textureContext = textureContexts.nextAvailable()
++    let interpolator = self.interpolator
++    let freeContexts = self.freeContexts
++    var index: Int?
++    let textureContext: TextureGLESContext?
++    if interpolator != nil {
++      index = interpolationContexts.isEmpty ? nil : freeContexts.take()
++      textureContext = index.map { interpolationContexts[$0] }
++    } else {
++      textureContext = textureContexts.nextAvailable()
++    }
+     if textureContext == nil {
+       return
+     }
+@@ -171,6 +210,8 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
+     )
+     let fboPtr = withUnsafeMutablePointer(to: &fbo) { $0 }
+ 
++    let isNewFrame = interpolator != nil && isNextFrameNew()
++
+     var params: [mpv_render_param] = [
+       mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_FBO, data: fboPtr),
+       mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil),
+@@ -178,9 +219,40 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
+ 
+     mpv_render_context_render(renderContext, &params)
+ 
+-    glFlush()
++    guard let interpolator = interpolator, let index = index else {
++      glFlush()
++      textureContexts.pushAsReady(textureContext!)
++      if heldBuffer != nil {
++        interpolatorLock.lock()
++        heldBuffer = nil
++        interpolatorLock.unlock()
++      }
++      return
++    }
+ 
+-    textureContexts.pushAsReady(textureContext!)
++    // The frame is about to be read by something else than OpenGL.
++    glFinish()
++    interpolator.push(textureContext!.pixelBuffer, isNew: isNewFrame) {
++      freeContexts.put(index)
++    }
++  }
++
++  private func isNextFrameNew() -> Bool {
++    var info = mpv_render_frame_info()
++    let status = withUnsafeMutablePointer(to: &info) {
++      mpv_render_context_get_info(
++        renderContext,
++        mpv_render_param(
++          type: MPV_RENDER_PARAM_NEXT_FRAME_INFO,
++          data: UnsafeMutableRawPointer($0)
++        )
++      )
++    }
++    let present = UInt64(MPV_RENDER_FRAME_INFO_PRESENT.rawValue)
++    let redraw = UInt64(MPV_RENDER_FRAME_INFO_REDRAW.rawValue)
++    let isRepeated = UInt64(MPV_RENDER_FRAME_INFO_REPEAT.rawValue)
++    return status >= 0 && info.flags & present != 0
++      && info.flags & (redraw | isRepeated) == 0
+   }
+ 
+   static private func getProcAddress(

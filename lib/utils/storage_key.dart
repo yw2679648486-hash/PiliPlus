@@ -228,6 +228,7 @@ abstract final class SettingBoxKey {
       danmakuLineHeight = 'danmakuLineHeight',
       danmakuMaxFps = 'danmakuMaxFps',
       autoPowerSaving = 'autoPowerSaving',
+      frameInterpolation = 'frameInterpolation',
       danmakuStrokeWidth = 'strokeWidth',
       danmakuFontWeight = 'fontWeight';
 

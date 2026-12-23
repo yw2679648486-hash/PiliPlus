@@ -88,6 +88,14 @@ List<SettingsModel> get playSettings => [
       key: SettingBoxKey.superResolutionTypeUgc,
     ),
   ),
+  if (Platform.isIOS)
+    const SwitchModel(
+      title: '系统插帧',
+      subtitle: '把 24/30 帧视频补到 48/60 帧，需要 iOS 26。画面最高按 720P 渲染，会增加发热和耗电；开启超分辨率时不生效，手机过热或低电量模式时暂停（需开启自动省电）',
+      leading: Icon(Icons.slow_motion_video),
+      setKey: SettingBoxKey.frameInterpolation,
+      defaultVal: false,
+    ),
   const SwitchModel(
     title: '自动播放',
     subtitle: '进入详情页自动播放',

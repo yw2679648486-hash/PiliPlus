@@ -99,4 +99,47 @@ void main() {
       expect(size(const Size(2240, 1260)), isNull);
     });
   });
+
+  group('frame interpolation', () {
+    ({int width, int height})? size(
+      Size video, {
+      bool fullScreen = true,
+      bool zoomedIn = false,
+      BoxFit fit = BoxFit.contain,
+    }) => renderSize(
+      video: video,
+      box: box(fullScreen: fullScreen),
+      fit: fit,
+      zoomedIn: zoomedIn,
+      maxPixels: 1280 * 720,
+    );
+
+    test('limits the number of pixels', () {
+      expect(size(fhd), (width: 1280, height: 720));
+      expect(size(uhd), (width: 1280, height: 720));
+      expect(size(uhd, zoomedIn: true), (width: 1280, height: 720));
+      expect(size(fhd, fullScreen: false), (width: 1280, height: 720));
+      expect(size(const Size(1080, 1920)), (width: 720, height: 1280));
+    });
+
+    test('always gives an even size that fits', () {
+      expect(size(const Size(1280, 720)), (width: 1280, height: 720));
+      expect(size(const Size(853, 480)), (width: 852, height: 480));
+      for (final video in const [
+        Size(1920, 804),
+        Size(1440, 1080),
+        Size(3413, 1919),
+        Size(607, 1081),
+      ]) {
+        final (:width, :height) = size(video)!;
+        expect(width.isEven && height.isEven, isTrue);
+        expect(width * height, lessThanOrEqualTo(1280 * 720));
+        expect(width / height, closeTo(video.aspectRatio, 0.01));
+      }
+    });
+
+    test('keeps videos shown at their own size', () {
+      expect(size(fhd, fit: BoxFit.none), isNull);
+    });
+  });
 }

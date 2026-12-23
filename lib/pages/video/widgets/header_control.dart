@@ -44,6 +44,7 @@ import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
+import 'package:PiliPlus/utils/ios/frame_interpolation.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -389,6 +390,20 @@ class HeaderControlState extends State<HeaderControl>
                   descPosType: .subtitle,
                   descStyle: subTitleStyle,
                 ),
+                if (Platform.isIOS)
+                  Obx(
+                    () => SwitchListTile(
+                      dense: true,
+                      secondary: const Icon(Icons.slow_motion_video, size: 20),
+                      title: const Text('系统插帧', style: titleStyle),
+                      subtitle: const Text(
+                        '24/30 帧补到 48/60 帧，画面最高 720P，更耗电',
+                        style: subTitleStyle,
+                      ),
+                      value: plPlayerController.frameInterpolation.value,
+                      onChanged: plPlayerController.setFrameInterpolation,
+                    ),
+                  ),
                 if (PlatformUtils.isMobile)
                   if (plPlayerController.videoPlayerController
                       case final player?)
@@ -665,9 +680,18 @@ class HeaderControlState extends State<HeaderControl>
     BuildContext context, {
     required NativePlayer player,
   }) async {
-    final (nowPlaying, frameProcessors) = await (
+    final controller = PlPlayerController.instance;
+    final (nowPlaying, frameProcessors, interpolation) = await (
       IOSDeviceState.nowPlayingInfo(),
       IOSDeviceState.frameProcessorInfo(),
+      controller == null || !Platform.isIOS
+          ? Future<String?>.value()
+          : !controller.frameInterpolation.value
+          ? Future.value('未开启')
+          : switch (controller.frameInterpolationBlocker) {
+              final reason? => Future.value('已暂停：$reason'),
+              _ => FrameInterpolation.status(player.handle),
+            },
     ).wait;
     if (!context.mounted) return;
     final hwdec = player.getProperty('hwdec-current');
@@ -777,9 +801,16 @@ class HeaderControlState extends State<HeaderControl>
                     if (frameProcessors != null)
                       ListTile(
                         dense: true,
-                        title: const Text('系统插帧和超分'),
+                        title: const Text('系统对插帧和超分的支持'),
                         subtitle: Text(frameProcessors),
                         onTap: () => Utils.copyText(frameProcessors),
+                      ),
+                    if (interpolation != null)
+                      ListTile(
+                        dense: true,
+                        title: const Text('系统插帧'),
+                        subtitle: Text(interpolation),
+                        onTap: () => Utils.copyText('系统插帧\n$interpolation'),
                       ),
                   ],
                 ),

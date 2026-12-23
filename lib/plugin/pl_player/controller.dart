@@ -44,6 +44,8 @@ import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
+import 'package:PiliPlus/utils/ios/device_state.dart';
+import 'package:PiliPlus/utils/ios/frame_interpolation.dart';
 import 'package:PiliPlus/utils/ios/hwdec_recovery.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -871,6 +873,31 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               ? SuperResolutionType.disable
               : Pref.superResolutionTypeUgc)
           .obs;
+
+  /// iOS only
+  late final RxBool frameInterpolation = Pref.frameInterpolation.obs;
+  void setFrameInterpolation(bool value) {
+    frameInterpolation.value = value;
+    if (!tempPlayerConf) {
+      setting.put(SettingBoxKey.frameInterpolation, value);
+    }
+  }
+
+  /// Why frames aren't interpolated although it is turned on.
+  String? get frameInterpolationBlocker {
+    if (superResolutionType.value != .disable) return '已开启超分辨率';
+    if (IOSDeviceState.shouldSavePower) {
+      return IOSDeviceState.isHot ? '手机过热' : '低电量模式';
+    }
+    final player = _videoPlayerController;
+    if (player == null) return '未播放';
+    final fps = double.tryParse(player.getProperty('container-fps'));
+    if (!FrameInterpolation.isUseful(fps: fps, speed: player.state.rate)) {
+      return '视频帧率已足够高';
+    }
+    return null;
+  }
+
   Future<void> setShader([SuperResolutionType? type, NativePlayer? pp]) async {
     if (type == null) {
       type = superResolutionType.value;
@@ -1050,6 +1077,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   bool _redrawToggle = false;
+  bool _wasInterpolating = false;
 
   /// Makes mpv render at the size the screen can show: less than that of large
   /// videos, or more for super resolution.
@@ -1068,7 +1096,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (params.rotate == 90 || params.rotate == 270) video = video.flipped;
 
     final fit = videoFit.value;
-    final size = _isZoomedIn && superResolutionType.value == .disable
+    final interpolate =
+        frameInterpolation.value && frameInterpolationBlocker == null;
+    if (interpolate || _wasInterpolating) {
+      _wasInterpolating = interpolate;
+      FrameInterpolation.setEnabled(player.handle, interpolate);
+    }
+    final size =
+        _isZoomedIn && !interpolate && superResolutionType.value == .disable
         ? null
         : renderSize(
             video: video,
@@ -1087,6 +1122,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             aspectRatio: fit.aspectRatio,
             superResolution: superResolutionType.value != .disable,
             zoomedIn: _isZoomedIn,
+            maxPixels: interpolate ? FrameInterpolation.maxPixels : null,
           );
     final future = controller.setSize(width: size?.width, height: size?.height);
     if (future == null) return;
@@ -1240,6 +1276,16 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         isFullScreen.listen((_) => updateRenderSize()),
         videoFit.listen((_) => updateRenderSize()),
         superResolutionType.listen((_) => updateRenderSize()),
+        frameInterpolation.listen((_) => updateRenderSize()),
+        _playbackSpeed.listen((_) {
+          // Not worth restarting it for a moment.
+          if (frameInterpolation.value && !longPressStatus.value) {
+            updateRenderSize();
+          }
+        }),
+        IOSDeviceState.changes.listen((_) {
+          if (frameInterpolation.value) updateRenderSize();
+        }),
       ],
 
       /// playing

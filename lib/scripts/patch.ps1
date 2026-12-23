@@ -249,6 +249,31 @@ try {
 
 flutter pub get
 
+# frame interpolation
+if ($platform.ToLower() -eq "ios") {
+    $MediaKitDir = $null
+    $lock = Get-Content "$env:GITHUB_WORKSPACE/pubspec.lock" -Raw
+    if ($lock -match '(?ms)^  media_kit_video:.*?resolved-ref: "?([0-9a-f]{40})') {
+        $MediaKitDir = "$PubCacheDir/git/media-kit-$($Matches[1])"
+    }
+    if (-not $MediaKitDir -or -not (Test-Path $MediaKitDir)) {
+        throw "media_kit_video not found in pub cache: $MediaKitDir"
+    }
+    Write-Host "media_kit_video dir: $MediaKitDir"
+
+    Push-Location $MediaKitDir
+    # the pub cache may be from an earlier build
+    git checkout -- media_kit_video
+    git apply "$env:GITHUB_WORKSPACE/lib/scripts/media_kit/media_kit_video_ios.patch"
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "media_kit_video_ios.patch applied"
+    } else {
+        throw "$LASTEXITCODE"
+    }
+    Copy-Item "$env:GITHUB_WORKSPACE/lib/scripts/media_kit/*.swift" "media_kit_video/ios/Classes/plugin/"
+    Pop-Location
+}
+
 $MaterialUiDir = Get-ChildItem "$PubCacheDir/hosted/pub.dev" -Directory |
     Where-Object { $_.Name -like "material_ui-*" } |
     Select-Object -Last 1

@@ -437,6 +437,9 @@ abstract final class Pref {
   static bool get autoPowerSaving =>
       _setting.get(SettingBoxKey.autoPowerSaving, defaultValue: true);
 
+  static bool get frameInterpolation =>
+      _setting.get(SettingBoxKey.frameInterpolation, defaultValue: false);
+
   static double get danmakuLineHeight =>
       _setting.get(SettingBoxKey.danmakuLineHeight, defaultValue: 1.6);
 
