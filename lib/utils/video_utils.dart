@@ -36,6 +36,21 @@ abstract final class VideoUtils {
   static bool _isAkamai(String url) =>
       Uri.tryParse(url)?.host == CDNService.akamai.host;
 
+  /// [url] with the host of a mirror. The original may have a port of its own.
+  static String onHost(String url, String host) =>
+      Uri.parse(url).replace(scheme: 'https', host: host, port: 443).toString();
+
+  static bool isAkamai(String url) => _isAkamai(url);
+
+  /// Whether [url] is for one of the mirrors, which can replace each other.
+  static bool isMirror(String url) =>
+      !_isAkamai(url) &&
+      _mirrorRegex.hasMatch(url) &&
+      Uri.tryParse(url)?.queryParameters['os'] != 'mcdn';
+
+  /// Whether [url] can only be used with the proxy.
+  static bool isMcdnResource(String url) => _mCdnTfRegex.hasMatch(url);
+
   static String getCdnUrl(
     Iterable<String> urls, {
     CDNService? defaultCDNService,
@@ -44,14 +59,15 @@ abstract final class VideoUtils {
     defaultCDNService ??= cdnService;
 
     final usable = urls.where((url) => !_isAkamai(url));
-    if (usable.isEmpty) {
-      // They are signed for the other hosts too.
+    if (!usable.any(isMirror) && usable.length < urls.length) {
+      // They are signed for the mirrors too, unlike those of other hosts.
       final host = defaultCDNService == CDNService.akamai
           ? null
           : defaultCDNService.host;
-      return Uri.parse(
-        urls.first,
-      ).replace(host: host ?? CDNService.cosov.host).toString();
+      return onHost(
+        urls.firstWhere(_isAkamai),
+        host ?? CDNService.cosov.host!,
+      );
     }
     urls = usable;
 
@@ -117,9 +133,7 @@ abstract final class VideoUtils {
                   host: _proxyTf,
                   queryParameters: {'url': mcdnTf},
                 ).toString()
-        : Uri.parse(mcdnUpgcxcode)
-              .replace(host: defaultCDNService.host ?? CDNService.ali.host)
-              .toString();
+        : onHost(mcdnUpgcxcode, defaultCDNService.host ?? CDNService.ali.host!);
   }
 
   // `deadline=` on upos/mcdn URLs, `exp=` inside Akamai `hdnts`; either may be

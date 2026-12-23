@@ -54,6 +54,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/cdn/cdn_selector.dart';
+import 'package:PiliPlus/utils/cdn/range_relay.dart';
 import 'package:PiliPlus/utils/cdn/stall_detector.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
@@ -699,17 +700,18 @@ class VideoDetailController extends GetxController
 
   // CDN: automatic choice of the line
 
-  /// The line in use if it is chosen automatically.
-  CDNService? _line;
+  /// The lines in use if they are chosen automatically.
+  CdnLine? _line;
+  CdnLine? _audioLine;
+  List<CdnProbe> _probes = const [];
 
   /// Those that didn't keep up with the current video.
-  final _slowLines = <CDNService>{};
+  final _slowLines = <String>{};
   int? _linesCid;
   int _lineSwitches = 0;
   bool _toldSlowNetwork = false;
   int _lineRequest = 0;
   bool _isChoosingLine = false;
-
   int _reconnects = 0;
   int _openFailures = 0;
   final _lastSwitchCheck = Stopwatch();
@@ -719,21 +721,14 @@ class VideoDetailController extends GetxController
   static const _maxOpenFailures = 3;
   static const _switchCheckInterval = Duration(seconds: 20);
 
-  double get _neededBps => CdnSelector.neededBps(
-    firstVideo.bandWidth,
+  double _neededBps(BaseItem item) => CdnSelector.neededBps(
+    item.bandWidth,
     speed: plPlayerController.playbackSpeed,
   );
 
-  String _lineUrl(BaseItem item, {bool isAudio = false}) =>
-      VideoUtils.getCdnUrl(
-        item.playUrls,
-        defaultCDNService: _line,
-        isAudio: isAudio,
-      );
-
-  /// Finds a line for [firstVideo]. Returns `false` if the result came too late
-  /// to be used.
-  Future<bool> _chooseLine() async {
+  /// Finds lines for [firstVideo] and [audio], and sets their addresses.
+  /// Returns `false` if the result came too late to be used.
+  Future<bool> _chooseLine(AudioItem? audio) async {
     final cid = this.cid.value;
     if (_linesCid != cid) {
       _linesCid = cid;
@@ -746,38 +741,64 @@ class VideoDetailController extends GetxController
         ..stop()
         ..reset();
     }
-    final request = ++_lineRequest;
-    if (VideoUtils.cdnService != CDNService.auto) {
-      // Unless it couldn't be opened.
-      if (_slowLines.isEmpty) _line = null;
-      _isChoosingLine = false;
-      return true;
+    // Also if the line that the user chose couldn't be opened.
+    if (VideoUtils.cdnService == CDNService.auto || _openFailures > 0) {
+      return await _findLines(audio) != null;
     }
-    _isChoosingLine = true;
-    final line = await CdnSelector.instance.choose(
-      firstVideo.playUrls,
-      neededBps: _neededBps,
-      avoid: _slowLines,
-    );
-    if (request != _lineRequest) return false;
+    ++_lineRequest;
     _isChoosingLine = false;
-    if (isClosed || cid != this.cid.value) return false;
-    _line = line;
+    _line = _audioLine = null;
+    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+    audioUrl = audio == null
+        ? ''
+        : VideoUtils.getCdnUrl(audio.playUrls, isAudio: true);
     return true;
+  }
+
+  /// Returns whether they are known to work, or `null` if it is too late.
+  Future<bool?> _findLines(AudioItem? audio, {bool verify = false}) async {
+    final cid = this.cid.value;
+    final request = ++_lineRequest;
+    _isChoosingLine = true;
+    final (video, sound) = await (
+      CdnSelector.instance.choose(
+        firstVideo.playUrls,
+        neededBps: _neededBps(firstVideo),
+        avoid: _slowLines,
+        verify: verify,
+      ),
+      audio == null
+          ? Future<CdnChoice?>.value()
+          : CdnSelector.instance.choose(
+              audio.playUrls,
+              neededBps: _neededBps(audio),
+              avoid: _slowLines,
+              verify: verify,
+            ),
+    ).wait;
+    if (request != _lineRequest) return null;
+    _isChoosingLine = false;
+    if (isClosed || cid != this.cid.value) return null;
+    _line = video.line;
+    _audioLine = sound?.line;
+    if (video.probes.isNotEmpty) _probes = video.probes;
+    videoUrl = video.line.url;
+    audioUrl = sound?.line.url ?? '';
+    return video.isOk && (sound?.isOk ?? true);
   }
 
   /// Opens the video with another line, or once more, if that is likely to help.
   Future<bool> _onProblem(Duration position, LoadProblem problem) async {
-    final url = videoUrl;
     if (isClosed ||
         isQuerying ||
         _isChoosingLine ||
-        url == null ||
+        videoUrl == null ||
+        data.dash == null ||
         // The user entered another address.
-        url != _lineUrl(firstVideo)) {
+        videoUrl != (_line?.url ?? VideoUtils.getCdnUrl(firstVideo.playUrls))) {
       return false;
     }
-    if (problem == .failed) return _onOpenFailed(url, position);
+    if (problem == .failed) return _onOpenFailed(position);
     if (!_autoPlay.value) return false;
 
     final cid = this.cid.value;
@@ -789,10 +810,10 @@ class VideoDetailController extends GetxController
             _lastSwitchCheck.elapsed >= _switchCheckInterval)) {
       final request = ++_lineRequest;
       final bytesPerSecond = (firstVideo.bandWidth ?? 0) / 8;
-      final line = await CdnSelector.instance.chooseOther(
+      final (:line, :probes) = await CdnSelector.instance.chooseOther(
         firstVideo.playUrls,
         current: current,
-        neededBps: _neededBps,
+        neededBps: _neededBps(firstVideo),
         // About where it is playing, but not past the end.
         offset: (bytesPerSecond * position.inSeconds * 0.8).toInt(),
         avoid: _slowLines,
@@ -809,9 +830,15 @@ class VideoDetailController extends GetxController
           problem != .interrupted && !plPlayerController.isBuffering.value) {
         return false;
       }
-      if (line != null && line != current) {
-        CdnSelector.instance.reportSlow(url);
-        return _openWith(line, position, '缓冲较慢');
+      _probes = probes;
+      if (line != null && line.key != current.key) {
+        CdnSelector.instance.reportSlow(current);
+        _slowLines.add(current.key);
+        _line = line;
+        videoUrl = line.url;
+        _lineSwitches++;
+        SmartDialog.showToast('缓冲较慢，已换到 ${CDNService.describe(line.url)}');
+        return _reopen(position);
       }
       if (line == null && problem != .interrupted && !_toldSlowNetwork) {
         _toldSlowNetwork = true;
@@ -821,39 +848,31 @@ class VideoDetailController extends GetxController
     if (problem == .stuck && _reconnects < _maxReconnects) {
       _reconnects++;
       SmartDialog.showToast('加载中断，正在重新连接');
-      playedTime = position;
-      await playerInit();
-      return true;
+      return _reopen(position);
     }
     return false;
   }
 
   /// Even a line that the user chose is given up for a video then.
-  Future<bool> _onOpenFailed(String url, Duration position) async {
-    if (_openFailures++ >= _maxOpenFailures) return false;
-    final cid = this.cid.value;
-    final request = ++_lineRequest;
-    final current = _line ?? VideoUtils.cdnService;
-    CdnSelector.instance.reportSlow(url);
-    _slowLines.add(current == .auto ? .backupUrl : current);
-    final line = await CdnSelector.instance.choose(
-      firstVideo.playUrls,
-      neededBps: _neededBps,
-      avoid: _slowLines,
-    );
-    if (isClosed ||
-        isQuerying ||
-        cid != this.cid.value ||
-        request != _lineRequest) {
-      return false;
-    }
-    final probes = CdnSelector.instance.lastProbes;
-    if (!_slowLines.contains(line) &&
-        probes.any((e) => e.line == line && e.isOk)) {
-      return _openWith(line, position, '线路打不开');
+  Future<bool> _onOpenFailed(Duration position) async {
+    if (_openFailures >= _maxOpenFailures) return false;
+    _openFailures++;
+    // It may have been either of them, which measuring tells. The player
+    // disagrees if it happens again.
+    if (_openFailures > 1) _slowLines.addAll([?_line?.key, ?_audioLine?.key]);
+    final old = videoUrl;
+    final isOk = await _findLines(_currentAudio, verify: true);
+    if (isOk == null || isQuerying) return false;
+    if (isOk) {
+      if (old != videoUrl) {
+        _lineSwitches++;
+        SmartDialog.showToast('线路打不开，已换到 ${CDNService.describe(videoUrl!)}');
+      }
+      return _reopen(position);
     }
     // The servers answer, but refuse these addresses.
-    if (probes.any((e) => int.tryParse(e.error ?? '') != null)) {
+    if (_openFailures > 1 &&
+        _probes.any((e) => int.tryParse(e.error ?? '') != null)) {
       _slowLines.clear();
       playedTime = position;
       await queryVideoUrl(fromReset: true);
@@ -862,19 +881,11 @@ class VideoDetailController extends GetxController
     return false;
   }
 
-  Future<bool> _openWith(
-    CDNService line,
-    Duration position,
-    String reason,
-  ) async {
-    if (_line case final current?) _slowLines.add(current);
-    _lineSwitches++;
-    _line = line;
-    videoUrl = _lineUrl(firstVideo);
-    if (_currentAudio case final audio?) {
-      audioUrl = _lineUrl(audio, isAudio: true);
+  Future<bool> _reopen(Duration position) async {
+    if ([videoUrl, audioUrl].nonNulls.any(RangeRelay.isRelayed)) {
+      await RangeRelay.instance.ensureRunning();
+      if (isClosed) return false;
     }
-    SmartDialog.showToast('$reason，已换到 ${CDNService.describe(videoUrl!)}');
     playedTime = position;
     await playerInit();
     return true;
@@ -895,11 +906,11 @@ class VideoDetailController extends GetxController
     if (url == null || url.isEmpty || isFileSource) return null;
     final name = CDNService.describe(url);
     final error = plPlayerController.lastError;
-    final probes = _line == null
-        ? const <CdnProbe>[]
-        : CdnSelector.instance.lastProbes;
+    final probes = _line == null ? const <CdnProbe>[] : _probes;
     return [
       if (_line == null) name else '$name（自动选择）',
+      if (_audioLine case final audio? when audio.key != _line?.key)
+        '声音：${CDNService.describe(audio.url)}',
       if (_lineSwitches + _reconnects > 0)
         '本视频已换线 $_lineSwitches 次，重连 $_reconnects 次',
       if (probes.isNotEmpty) '最近测速：${probes.join('，')}',
@@ -915,17 +926,13 @@ class VideoDetailController extends GetxController
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
     // The old quality goes on playing meanwhile.
-    if (!await _chooseLine()) return;
-    playedTime = plPlayerController.videoPlayerController?.state.position;
+    final position = plPlayerController.videoPlayerController?.state.position;
+    if (!await _chooseLine(_currentAudio)) return;
+    playedTime =
+        plPlayerController.videoPlayerController?.state.position ?? position;
     plPlayerController
       ..isBuffering.value = false
       ..buffered.value = 0;
-    videoUrl = _lineUrl(firstVideo);
-
-    /// 根据currentAudioQa 重新设置audioUrl
-    if (_currentAudio case final audio?) {
-      audioUrl = _lineUrl(audio, isAudio: true);
-    }
 
     await playerInit();
   }
@@ -1230,9 +1237,6 @@ class VideoDetailController extends GetxController
       currentDecodeFormats = targetDecode;
       currentVideoQa.value = VideoQuality.fromCode(targetQuality);
       _setVideoHeight();
-      await _chooseLine();
-      if (isClosed || queryCid != cid.value) return;
-      videoUrl = _lineUrl(firstVideo);
 
       AudioItem? firstAudio;
       final audioList = dash.audio;
@@ -1241,11 +1245,10 @@ class VideoDetailController extends GetxController
           audioList,
           plPlayerController.cacheAudioQa,
         );
-        audioUrl = _lineUrl(firstAudio, isAudio: true);
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
-      } else {
-        audioUrl = '';
       }
+      await _chooseLine(firstAudio);
+      if (isClosed || queryCid != cid.value) return;
       await initPlayerIfNeeded(autoFullScreenFlag);
     } else {
       _autoPlay.value = false;

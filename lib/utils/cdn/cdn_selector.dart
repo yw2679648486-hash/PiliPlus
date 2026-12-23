@@ -5,8 +5,23 @@ import 'dart:math' as math;
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
+import 'package:PiliPlus/utils/cdn/range_relay.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:flutter/foundation.dart';
+
+/// A way to get a video.
+@immutable
+class CdnLine {
+  const CdnLine({required this.key, required this.url, required this.name});
+
+  /// Tells it apart from the others of a video, and recognizes it for others.
+  final String key;
+  final String url;
+  final String name;
+
+  @override
+  String toString() => '$name $key';
+}
 
 /// What was measured of a line, [bps] is 0 if it failed.
 @immutable
@@ -18,7 +33,7 @@ class CdnProbe {
     this.error,
   });
 
-  final CDNService line;
+  final CdnLine line;
   final double bps;
   final Duration? latency;
   final String? error;
@@ -27,16 +42,24 @@ class CdnProbe {
 
   @override
   String toString() => isOk
-      ? '$_name ${(bps / 1e6).toStringAsFixed(0)}Mbps'
+      ? '${line.name} ${(bps / 1e6).toStringAsFixed(0)}Mbps'
             '/${latency?.inMilliseconds}毫秒'
-      : '$_name 失败${error == null ? '' : '($error)'}';
+      : '${line.name} 失败${error == null ? '' : '($error)'}';
+}
 
-  String get _name => line == CDNService.backupUrl ? '默认线路' : line.name;
+@immutable
+class CdnChoice {
+  const CdnChoice(this.line, {required this.isOk, this.probes = const []});
+
+  final CdnLine line;
+
+  /// Whether it is known to work.
+  final bool isOk;
+  final List<CdnProbe> probes;
 }
 
 typedef ProbeFunction = Future<CdnProbe> Function(
-  CDNService line,
-  Uri url, {
+  CdnLine line, {
   required double neededBps,
   required int offset,
   required Duration timeout,
@@ -51,14 +74,13 @@ class CdnSelector {
   CdnSelector({
     @visibleForTesting this.probe = measure,
     @visibleForTesting this.now = DateTime.now,
-  });
+    @visibleForTesting Future<String?> Function(String url)? relay,
+  }) : _relay = relay ?? RangeRelay.instance.relay;
 
   static final instance = CdnSelector();
 
-  /// In order of preference. [CDNService.backupUrl] is what Bilibili chose for
-  /// this user, the others are reachable from most places.
-  static const lines = [
-    CDNService.backupUrl,
+  /// The mirrors that are reachable from most places.
+  static const mirrors = [
     CDNService.cosov,
     CDNService.hw_08h,
     CDNService.hw_08ct,
@@ -74,15 +96,13 @@ class CdnSelector {
 
   final ProbeFunction probe;
   final DateTime Function() now;
+  final Future<String?> Function(String url) _relay;
 
   final _history = <String, List<({DateTime time, double bps})>>{};
 
   /// The best that could be had when it wasn't enough.
   ({DateTime time, double bps})? _slow;
   bool? _isWiFi;
-
-  /// The results of the last measurement, to be shown.
-  List<CdnProbe> lastProbes = const [];
 
   /// Twice the bitrate, so that the buffer fills while playing, and enough to
   /// start and seek quickly.
@@ -100,33 +120,34 @@ class CdnSelector {
     }
   }
 
-  /// The line to open a video with.
-  Future<CDNService> choose(
+  /// The line to open a video with. If [verify] is set, those that did well
+  /// before are asked too.
+  Future<CdnChoice> choose(
     Iterable<String> urls, {
     required double neededBps,
-    Set<CDNService> avoid = const {},
+    Set<String> avoid = const {},
+    bool verify = false,
   }) async {
-    final candidates = _candidates(urls, avoid);
-    final first = candidates.keys.first;
-    if (candidates.length == 1 || _isTrusted(candidates[first]!, neededBps)) {
-      return first;
-    }
-    if (_slow case final slow?
-        when _isRecent(slow.time) && neededBps > slow.bps) {
-      double speed(CDNService line) =>
-          _recent(candidates[line]!.host).lastOrNull?.bps ?? 0;
-      return candidates.keys.reduce((a, b) => speed(b) > speed(a) ? b : a);
+    final lines = _sort(await linesOf(urls), avoid);
+    final first = lines.first;
+    if (!verify) {
+      if (_isTrusted(first, neededBps)) return CdnChoice(first, isOk: true);
+      if (_slow case final slow?
+          when _isRecent(slow.time) && neededBps > slow.bps) {
+        double speed(CdnLine line) => _recent(line).lastOrNull?.bps ?? 0;
+        final best = lines.reduce((a, b) => speed(b) > speed(a) ? b : a);
+        if (speed(best) > 0) return CdnChoice(best, isOk: true);
+      }
     }
 
     final results = <CdnProbe>[];
     final cancel = Completer<void>();
     final done = Completer<void>();
-    var pending = candidates.length;
+    var pending = lines.length;
 
-    void start(CDNService line) {
+    void start(CdnLine line) {
       probe(
         line,
-        candidates[line]!,
         neededBps: neededBps,
         offset: 0,
         timeout: openTimeout,
@@ -135,7 +156,7 @@ class CdnSelector {
         pending--;
         if (cancel.isCompleted) return;
         results.add(result);
-        _remember(candidates[line]!, result.bps);
+        _remember(line, result.bps);
         if (!done.isCompleted && (pending == 0 || result.bps >= neededBps)) {
           done.complete();
         }
@@ -143,9 +164,17 @@ class CdnSelector {
     }
 
     start(first);
-    await Future.any([done.future, Future.delayed(_headStart)]);
+    await Future.any([
+      done.future,
+      Future.doWhile(() async {
+        await Future.delayed(const Duration(milliseconds: 20));
+        // No need to wait for a line that failed.
+        return results.isEmpty && !cancel.isCompleted;
+      }),
+      Future.delayed(_headStart),
+    ]);
     if (!done.isCompleted) {
-      candidates.keys.skip(1).forEach(start);
+      lines.skip(1).forEach(start);
       await Future.any([
         done.future,
         Future.delayed(openTimeout + const Duration(milliseconds: 100)),
@@ -153,87 +182,131 @@ class CdnSelector {
     }
     cancel.complete();
 
-    lastProbes = List.unmodifiable(results);
     final best = _best(results);
     // Then it is the network, asking for every video would only delay them.
     _slow = best == null || best.bps < neededBps
         ? (time: now(), bps: best?.bps ?? 0)
         : null;
-    return best?.line ?? first;
+    return CdnChoice(
+      best?.line ?? first,
+      isOk: best != null,
+      probes: List.unmodifiable(results),
+    );
   }
 
   /// A better line than [current], which doesn't keep up, or `null`.
   ///
   /// It is [current] itself if there is nothing wrong with it any more: the
   /// connection may just be stuck.
-  Future<CDNService?> chooseOther(
+  Future<({CdnLine? line, List<CdnProbe> probes})> chooseOther(
     Iterable<String> urls, {
-    required CDNService current,
+    required CdnLine current,
     required double neededBps,
     int offset = 0,
-    Set<CDNService> avoid = const {},
+    Set<String> avoid = const {},
   }) async {
-    final candidates = _candidates(urls, avoid.difference({current}));
-    final currentUrl = _url(urls, current);
+    final lines = _sort(await linesOf(urls), avoid.difference({current.key}));
     final cancel = Completer<void>();
-    final results = await Future.wait([
-      for (final MapEntry(key: line, value: url) in candidates.entries)
+    final probes = await Future.wait([
+      for (final line in lines)
         probe(
           line,
-          url,
           neededBps: double.infinity,
           offset: offset,
           timeout: switchTimeout,
           cancelled: cancel.future,
         ),
     ]);
-    for (final result in results) {
-      _remember(candidates[result.line]!, result.bps);
+    for (final result in probes) {
+      _remember(result.line, result.bps);
     }
-    lastProbes = List.unmodifiable(results);
 
-    final best = _best(results);
-    if (best == null) return null;
-    final now = results
-        .where((e) => candidates[e.line]!.host == currentUrl?.host)
-        .firstOrNull;
-    if (now == null || best.bps > now.bps * 1.5) return best.line;
-    return now.bps >= neededBps ? current : null;
+    CdnLine? line;
+    if (_best(probes) case final best?) {
+      final now = probes.where((e) => e.line.key == current.key).firstOrNull;
+      if (now == null || best.bps > now.bps * 1.5) {
+        line = best.line;
+      } else if (now.bps >= neededBps) {
+        line = current;
+      }
+    }
+    return (line: line, probes: probes);
   }
 
-  /// To be called when playing with [url] stalled.
-  void reportSlow(String url) {
-    if (Uri.tryParse(url) case final uri?) _remember(uri, 0);
+  /// To be called when playing with [line] stalled.
+  void reportSlow(CdnLine line) {
+    _remember(line, 0);
     _slow = null;
   }
 
-  Map<CDNService, Uri> _candidates(
-    Iterable<String> urls,
-    Set<CDNService> avoid,
-  ) {
-    final hosts = <String>{};
-    final all = {
-      for (final line in lines)
-        if (_url(urls, line) case final url? when hosts.add(url.host))
-          line: url,
-    };
-    final preferred = {
-      for (final MapEntry(:key, :value) in all.entries)
-        if (!avoid.contains(key)) key: value,
-    };
-    if (preferred.isEmpty) return all;
-    // Those that failed lately go last.
-    bool hasFailed(Uri url) => _recent(url.host).lastOrNull?.bps == 0;
-    return {
-      for (final e in preferred.entries)
-        if (!hasFailed(e.value)) e.key: e.value,
-      for (final e in preferred.entries)
-        if (hasFailed(e.value)) e.key: e.value,
-    };
+  /// All ways to get a video, in order of preference: as Bilibili gave them to
+  /// this user, then from other mirrors.
+  @visibleForTesting
+  Future<List<CdnLine>> linesOf(Iterable<String> urls) async {
+    final lines = <String, CdnLine>{};
+    void add(String kind, String url, [String? name]) {
+      final key = '$kind>${Uri.tryParse(url)?.host}';
+      lines[key] ??= CdnLine(
+        key: key,
+        url: url,
+        name: name ?? CDNService.shortNameOf(url),
+      );
+    }
+
+    final mirror = urls.where(VideoUtils.isMirror).toList();
+    final akamai = urls.where(VideoUtils.isAkamai).toList();
+    final resources = urls.where(VideoUtils.isMcdnResource).toList();
+    final others = urls
+        .where(
+          (e) =>
+              !mirror.contains(e) &&
+              !akamai.contains(e) &&
+              !resources.contains(e),
+        )
+        .toList();
+
+    for (final url in mirror) {
+      add('mirror', url);
+    }
+    for (final url in others) {
+      add('other', url);
+    }
+    // Not every signature is accepted by the mirrors.
+    for (final (kind, sources) in [
+      ('mirror', mirror),
+      if (mirror.isEmpty) ...[('akamai', akamai), ('other', others)],
+    ]) {
+      final uri = sources.isEmpty ? null : Uri.tryParse(sources.first);
+      if (uri == null || !uri.path.contains('/upgcxcode/')) continue;
+      for (final service in mirrors) {
+        add(kind, VideoUtils.onHost(sources.first, service.host!));
+      }
+    }
+    if (akamai.isNotEmpty) {
+      final url = await _relay(akamai.first);
+      if (url != null) add('relay', url, 'akamai');
+    }
+    if (lines.isEmpty) {
+      add('default', VideoUtils.getCdnUrl(urls, defaultCDNService: .backupUrl));
+    } else if (mirror.isEmpty && resources.isNotEmpty) {
+      add(
+        'proxy',
+        VideoUtils.getCdnUrl(resources, defaultCDNService: .backupUrl),
+      );
+    }
+    return lines.values.toList();
   }
 
-  static Uri? _url(Iterable<String> urls, CDNService line) =>
-      Uri.tryParse(VideoUtils.getCdnUrl(urls, defaultCDNService: line));
+  List<CdnLine> _sort(List<CdnLine> all, Set<String> avoid) {
+    final preferred = all.where((e) => !avoid.contains(e.key));
+    if (preferred.isEmpty) return all;
+    // Those that failed lately go last.
+    bool hasFailed(CdnLine line) => _recent(line).lastOrNull?.bps == 0;
+    return [
+      ...preferred.where((e) => !hasFailed(e)),
+      ...preferred.where(hasFailed),
+    ];
+  }
 
   static CdnProbe? _best(List<CdnProbe> results) {
     CdnProbe? best;
@@ -245,30 +318,30 @@ class CdnSelector {
 
   bool _isRecent(DateTime time) => now().difference(time).abs() < _memory;
 
-  Iterable<({DateTime time, double bps})> _recent(String host) =>
-      _history[host]?.where((e) => _isRecent(e.time)) ?? const [];
+  Iterable<({DateTime time, double bps})> _recent(CdnLine line) =>
+      _history[line.key]?.where((e) => _isRecent(e.time)) ?? const [];
 
   /// Whether the last few videos all did well.
-  bool _isTrusted(Uri url, double neededBps) {
-    final recent = _recent(url.host);
+  bool _isTrusted(CdnLine line, double neededBps) {
+    final recent = _recent(line);
     return recent.length >= 3 && recent.every((e) => e.bps >= neededBps);
   }
 
-  void _remember(Uri url, double bps) {
-    final list = (_history[url.host] ??= [])..add((time: now(), bps: bps));
+  void _remember(CdnLine line, double bps) {
+    final list = (_history[line.key] ??= [])..add((time: now(), bps: bps));
     if (list.length > 3) list.removeAt(0);
   }
 
-  /// Downloads a part of [url] until [neededBps] is reached.
+  /// Downloads a part of [line] until [neededBps] is reached.
   @visibleForTesting
   static Future<CdnProbe> measure(
-    CDNService line,
-    Uri url, {
+    CdnLine line, {
     required double neededBps,
     required int offset,
     required Duration timeout,
     required Future<void> cancelled,
   }) async {
+    final url = Uri.parse(line.url);
     // Enough to tell, and little compared to the video.
     final maxBytes = (neededBps / 8 * 0.3).clamp(1536 * 1024, 4096 * 1024);
 

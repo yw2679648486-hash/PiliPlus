@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/utils/cdn/cdn_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,84 +10,99 @@ const _urls = [
   'https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/1/2/3/v.m4s?os=cosov',
 ];
 
+const _names = ['cosov', '08h', '08ct', 'akamai'];
+const _cosovKey = 'mirror>upos-sz-mirrorcosov.bilivideo.com';
+
 void main() {
   // The line and how fast it is, in Mbps.
-  late Map<CDNService, double> speeds;
-  late List<CDNService> asked;
-  late Map<CDNService, int> delays;
+  late Map<String, double> speeds;
+  late List<String> asked;
+  late Map<String, int> delays;
   late DateTime time;
   late CdnSelector selector;
+  late String? Function(String) relay;
 
   setUp(() {
     speeds = {};
     delays = {};
     asked = [];
     time = DateTime(2026);
+    relay = (_) => null;
     selector = CdnSelector(
       now: () => time,
+      relay: (url) async => relay(url),
       probe:
           (
-            line,
-            url, {
+            line, {
             required neededBps,
             required offset,
             required timeout,
             required cancelled,
           }) async {
-            asked.add(line);
-            await Future.delayed(Duration(milliseconds: delays[line] ?? 1));
+            asked.add(line.name);
+            await Future.delayed(
+              Duration(milliseconds: delays[line.name] ?? 1),
+            );
             return CdnProbe(
               line: line,
-              bps: (speeds[line] ?? 0) * 1e6,
+              bps: (speeds[line.name] ?? 0) * 1e6,
               latency: Duration.zero,
             );
           },
     );
   });
 
-  Future<CDNService> choose({
+  Future<String> choose({
     double need = 8,
-    Set<CDNService> avoid = const {},
-  }) => selector.choose(_urls, neededBps: need * 1e6, avoid: avoid);
+    Set<String> avoid = const {},
+    bool verify = false,
+  }) async {
+    final choice = await selector.choose(
+      _urls,
+      neededBps: need * 1e6,
+      avoid: avoid,
+      verify: verify,
+    );
+    return choice.line.name;
+  }
 
   test('keeps the line of Bilibili if it is fast enough', () async {
-    speeds = {CDNService.backupUrl: 12, CDNService.hw_08h: 100};
-    expect(await choose(), CDNService.backupUrl);
-    expect(asked, [CDNService.backupUrl]);
+    speeds = {'cosov': 12, '08h': 100};
+    expect(await choose(), 'cosov');
+    expect(asked, ['cosov']);
   });
 
   test('takes another one for a high bitrate', () async {
-    speeds = {CDNService.backupUrl: 12, CDNService.hw_08h: 100};
-    expect(await choose(need: 50), CDNService.hw_08h);
-    // cosov is the same as the default here
-    expect(asked, isNot(contains(CDNService.cosov)));
+    speeds = {'cosov': 12, '08h': 100};
+    expect(await choose(need: 50), '08h');
+    expect(asked, ['cosov', '08h', '08ct']);
   });
 
   test("doesn't wait for a line that doesn't answer", () async {
-    delays = {CDNService.backupUrl: 5000};
-    speeds = {CDNService.backupUrl: 100, CDNService.hw_08ct: 40};
+    delays = {'cosov': 5000};
+    speeds = {'cosov': 100, '08ct': 40};
     final watch = Stopwatch()..start();
-    expect(await choose(), CDNService.hw_08ct);
+    expect(await choose(), '08ct');
     expect(watch.elapsedMilliseconds, lessThan(1000));
   });
 
   test('opens the video soon even if nothing answers', () async {
-    delays = {for (final line in CDNService.values) line: 60000};
+    delays = {for (final line in _names) line: 60000};
     final watch = Stopwatch()..start();
-    expect(await choose(), CDNService.backupUrl);
+    expect(await choose(), 'cosov');
     expect(watch.elapsedMilliseconds, lessThan(2000));
   });
 
   test('a line that did well a few times is used right away', () async {
-    speeds = {CDNService.backupUrl: 30, CDNService.hw_08h: 100};
+    speeds = {'cosov': 30, '08h': 100};
     for (var i = 0; i < 3; i++) {
       await choose();
     }
     asked.clear();
-    expect(await choose(), CDNService.backupUrl);
+    expect(await choose(), 'cosov');
     expect(asked, isEmpty);
     // not known to be enough for this one
-    expect(await choose(need: 50), CDNService.hw_08h);
+    expect(await choose(need: 50), '08h');
     expect(asked, isNotEmpty);
 
     asked.clear();
@@ -98,8 +112,8 @@ void main() {
   });
 
   test('a slow network is not measured for every video', () async {
-    speeds = {CDNService.backupUrl: 2, CDNService.hw_08h: 1};
-    expect(await choose(), CDNService.backupUrl);
+    speeds = {'cosov': 2, '08h': 1};
+    expect(await choose(), 'cosov');
     asked.clear();
     await choose();
     expect(asked, isEmpty);
@@ -111,49 +125,115 @@ void main() {
   });
 
   test('the fastest line is kept if none is enough for a video', () async {
-    speeds = {CDNService.backupUrl: 12, CDNService.hw_08h: 40};
-    expect(await choose(need: 50), CDNService.hw_08h);
+    speeds = {'cosov': 12, '08h': 40};
+    expect(await choose(need: 50), '08h');
     asked.clear();
-    expect(await choose(need: 60), CDNService.hw_08h);
+    expect(await choose(need: 60), '08h');
     expect(asked, isEmpty);
     // this may be easier
-    expect(await choose(), CDNService.backupUrl);
+    expect(await choose(), 'cosov');
     expect(asked, isNotEmpty);
   });
 
   test(
     'a line that stalled is asked last, and avoided for the video',
     () async {
-      speeds = {for (final line in CdnSelector.lines) line: 100};
-      selector.reportSlow(_urls.last);
-      expect(await choose(), CDNService.hw_08h);
-      expect(asked, [CDNService.hw_08h]);
+      speeds = {for (final line in _names) line: 100};
+      selector.reportSlow((await selector.linesOf(_urls)).first);
+      expect(await choose(), '08h');
+      expect(asked, ['08h']);
       asked.clear();
-      await choose(avoid: {CDNService.backupUrl});
-      expect(asked, isNot(contains(CDNService.backupUrl)));
-      expect(asked, isNot(contains(CDNService.cosov)));
+      await choose(avoid: {_cosovKey});
+      expect(asked, isNot(contains('cosov')));
     },
   );
 
+  test('a line is asked again to be sure', () async {
+    speeds = {'cosov': 100};
+    for (var i = 0; i < 3; i++) {
+      await choose();
+    }
+    asked.clear();
+    speeds = {'08h': 100};
+    expect(await choose(verify: true), '08h');
+    expect(asked.first, 'cosov');
+  });
+
+  test("a line that fails doesn't delay the others", () async {
+    speeds = {'08ct': 100};
+    final watch = Stopwatch()..start();
+    expect(await choose(), '08ct');
+    expect(watch.elapsedMilliseconds, lessThan(200));
+  });
+
+  group('addresses of other hosts', () {
+    const akamai =
+        'https://upos-hz-mirrorakam.akamaized.net/upgcxcode/1/2/3/v.m4s?os=akam';
+    const other =
+        'https://xy1x2x3x4xy.mcdn.bilivideo.cn:4483/upgcxcode/1/2/3/v.m4s'
+        '?os=mcdn';
+    const mirrored = '.bilivideo.com/upgcxcode/1/2/3/v.m4s';
+
+    test('are tried as they are, and with the mirrors', () async {
+      relay = (url) => 'http://127.0.0.1:1234/x';
+      final lines = await selector.linesOf([akamai, other]);
+      expect(lines.map((e) => e.url), [
+        other,
+        'https://upos-sz-mirrorcosov$mirrored?os=akam',
+        'https://upos-sz-mirror08h$mirrored?os=akam',
+        'https://upos-sz-mirror08ct$mirrored?os=akam',
+        // without the port
+        'https://upos-sz-mirrorcosov$mirrored?os=mcdn',
+        'https://upos-sz-mirror08h$mirrored?os=mcdn',
+        'https://upos-sz-mirror08ct$mirrored?os=mcdn',
+        'http://127.0.0.1:1234/x',
+      ]);
+      expect({for (final line in lines) line.key}, hasLength(lines.length));
+    });
+
+    test('Akamai alone works', () async {
+      expect((await selector.linesOf([akamai])).first.name, 'cosov');
+      relay = (url) => url == akamai ? 'http://127.0.0.1:1234/x' : null;
+      speeds = {'akamai': 100};
+      final choice = await selector.choose([akamai], neededBps: 8e6);
+      expect(choice.isOk, isTrue);
+      expect(choice.line.name, 'akamai');
+    });
+
+    test('something is returned for unknown addresses', () async {
+      for (final url in [
+        'https://example.com/v.mp4',
+        'https://1.2.3.4:480/v1/resource/x.m4s',
+      ]) {
+        final choice = await selector.choose([url], neededBps: 8e6);
+        expect(choice.isOk, isFalse);
+        expect(choice.line.url, isNotEmpty);
+      }
+    });
+  });
+
   group('while playing', () {
-    Future<CDNService?> other() => selector.chooseOther(
-      _urls,
-      current: CDNService.backupUrl,
-      neededBps: 8e6,
-    );
+    Future<String?> other() async {
+      final result = await selector.chooseOther(
+        _urls,
+        current: (await selector.linesOf(_urls)).first,
+        neededBps: 8e6,
+      );
+      return result.line?.name;
+    }
 
     test('switches to a clearly faster line', () async {
-      speeds = {CDNService.backupUrl: 3, CDNService.hw_08h: 30};
-      expect(await other(), CDNService.hw_08h);
+      speeds = {'cosov': 3, '08h': 30};
+      expect(await other(), '08h');
     });
 
     test('reconnects if the line is fine', () async {
-      speeds = {CDNService.backupUrl: 50, CDNService.hw_08h: 60};
-      expect(await other(), CDNService.backupUrl);
+      speeds = {'cosov': 50, '08h': 60};
+      expect(await other(), 'cosov');
     });
 
     test('stays if none is better, or without network', () async {
-      speeds = {CDNService.backupUrl: 3, CDNService.hw_08h: 4};
+      speeds = {'cosov': 3, '08h': 4};
       expect(await other(), isNull);
       speeds = {};
       expect(await other(), isNull);
@@ -198,8 +278,7 @@ void main() {
     tearDown(() => server.close(force: true));
 
     Future<CdnProbe> measure({double need = 8e6}) => CdnSelector.measure(
-      CDNService.cosov,
-      Uri.parse('http://127.0.0.1:$port/v.m4s'),
+      CdnLine(key: '', name: '', url: 'http://127.0.0.1:$port/v.m4s'),
       neededBps: need,
       offset: 100,
       timeout: const Duration(milliseconds: 800),
