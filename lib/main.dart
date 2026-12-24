@@ -1,3 +1,4 @@
+import 'dart:async' show Timer;
 import 'dart:io';
 
 import 'package:PiliPlus/build_config.dart';
@@ -140,6 +141,9 @@ void main() async {
   Request();
   Request.setCookie();
   RequestUtils.syncHistoryStatus();
+
+  // Not while the app is starting.
+  Timer(const Duration(seconds: 3), DownloadService.continueInterrupted);
 
   SmartDialog.config.toast = SmartConfigToast(displayType: .onlyRefresh);
 

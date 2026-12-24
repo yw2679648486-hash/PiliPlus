@@ -34,16 +34,6 @@ class SystemDownload implements DownloadTask {
       Platform.isIOS &&
       (RangeRelay.instance.originalOf(url) ?? url).startsWith('https://');
 
-  /// The files that are being downloaded, maybe since an earlier run.
-  static Future<List<String>> running() async {
-    try {
-      return await _channel.invokeListMethod<String>('running') ?? const [];
-    } catch (e) {
-      if (kDebugMode) debugPrint('SystemDownload: $e');
-      return const [];
-    }
-  }
-
   /// Stops downloading to [path] and deletes what isn't in the file yet.
   static Future<void> discard(String path) async {
     try {

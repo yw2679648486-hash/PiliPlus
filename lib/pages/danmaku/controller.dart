@@ -52,6 +52,7 @@ class PlDanmakuController {
     _dmSegMap.clear();
     _requestedSeg.clear();
     _failedSeg.clear();
+    _fileDmLoaded = false;
   }
 
   final Set<int> _failedSeg = HashSet();
@@ -151,6 +152,7 @@ class PlDanmakuController {
 
   @pragma('vm:notify-debugger-on-exception')
   Future<void> _initFileDm() async {
+    final generation = _generation;
     try {
       final file = File(
         path.join(
@@ -160,7 +162,7 @@ class PlDanmakuController {
       );
       if (!file.existsSync()) return;
       final bytes = await file.readAsBytes();
-      if (bytes.isEmpty) return;
+      if (bytes.isEmpty || generation != _generation) return;
       final elem = DmSegMobileReply.fromBuffer(bytes).elems;
       handleDanmaku(elem);
     } catch (e, s) {
