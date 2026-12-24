@@ -64,6 +64,11 @@ class RangeRelay {
     ).toString();
   }
 
+  /// What [url] stands for if it is one of this server.
+  String? originalOf(String url) => isRelayed(url)
+      ? _urls[Uri.parse(url).pathSegments.firstOrNull]?.url.toString()
+      : null;
+
   /// iOS takes the socket away while the app is suspended.
   Future<bool> ensureRunning() =>
       _starting ??= _ensureRunning().whenComplete(() => _starting = null);

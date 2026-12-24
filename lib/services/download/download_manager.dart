@@ -56,7 +56,15 @@ int? contentRangeSize(String? header) {
   return slash < 0 ? null : int.tryParse(header.substring(slash + 1).trim());
 }
 
-class DownloadManager {
+/// The download of a file, which starts right away. What has been received is
+/// kept if it fails or is cancelled.
+abstract interface class DownloadTask {
+  DownloadStatus get status;
+  bool get isCancelled;
+  Future<void> cancel({required bool isDelete});
+}
+
+class DownloadManager implements DownloadTask {
   final String url;
   final String path;
 
@@ -64,12 +72,15 @@ class DownloadManager {
   final int? expectedSize;
   final void Function(int, int)? onReceiveProgress;
   final void Function([Object? error]) onDone;
+  final Future<void> Function()? _prepare;
   final Dio? _dio;
 
   DownloadStatus _status = DownloadStatus.downloading;
 
+  @override
   DownloadStatus get status => _status;
   final _cancelToken = CancelToken();
+  @override
   bool get isCancelled => _cancelToken.isCancelled;
   late Future<void> task;
 
@@ -79,6 +90,7 @@ class DownloadManager {
     this.expectedSize,
     required this.onReceiveProgress,
     required this.onDone,
+    this._prepare,
     @visibleForTesting this._dio,
   }) {
     task = _start();
@@ -130,7 +142,7 @@ class DownloadManager {
 
   Future<void> _download() async {
     // Let the constructor finish before anything is reported.
-    await null;
+    await _prepare?.call();
     final file = File(path);
     int received;
     if (file.existsSync()) {
@@ -204,6 +216,7 @@ class DownloadManager {
     }
   }
 
+  @override
   Future<void> cancel({required bool isDelete}) {
     if (!isDelete && _status == DownloadStatus.downloading) {
       _status = DownloadStatus.pause;
