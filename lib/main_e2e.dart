@@ -149,6 +149,7 @@ Future<void> _download(String title, dynamic item) async {
 
 Future<void> _audio(String title, dynamic item) async {
   e2e('=== AUDIO $title');
+  unawaited(_ping());
   final requests = _nodeRequests;
   unawaited(
     AudioPage.toAudioPage(
@@ -181,6 +182,7 @@ Future<void> _audio(String title, dynamic item) async {
 
 Future<void> _video(String title, dynamic item, {bool cast = false}) async {
   e2e('=== VIDEO $title');
+  unawaited(_ping());
   final requests = _nodeRequests;
   unawaited(
     PageUtils.toVideoPage(bvid: item.bvid, cid: item.cid, progress: 40000),
@@ -368,11 +370,11 @@ Future<void> _leave(String title, List items) async {
   }
 }
 
-/// After the app has been ended and started again.
+/// After the app has been ended and started again. It goes on by itself.
 Future<void> _afterKill() async {
+  e2e('noted ${GStorage.localCache.get(LocalCacheKey.activeDownload)}');
+  await _wait(6);
   final service = Get.find<DownloadService>();
-  final entry = service.waitDownloadQueue.firstOrNull;
-  if (entry != null) e2e('at start ${_files(entry)}');
   final states = <String>{};
   for (var t = 0; t < 60; t++) {
     final e = service.curDownload.value;
@@ -384,7 +386,29 @@ Future<void> _afterKill() async {
     if (service.waitDownloadQueue.isEmpty) break;
     await _wait(1);
   }
+  for (final e in service.downloadList) {
+    e2e('${e.totalBytes}: ${_files(e)}');
+  }
+  await _wait(1);
+  e2e('noted ${GStorage.localCache.get(LocalCacheKey.activeDownload)}');
   e2e('=== DONE');
+}
+
+/// Whether the servers answer at all, without anything of the app.
+Future<void> _ping() async {
+  final watch = Stopwatch()..start();
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  try {
+    final request = await client.getUrl(
+      Uri.parse('https://api.bilibili.com/x/web-interface/zone'),
+    );
+    final response = await request.close().timeout(const Duration(seconds: 8));
+    e2e('ping ${response.statusCode} ${watch.elapsedMilliseconds} ms');
+  } catch (e) {
+    e2e('ping $e ${watch.elapsedMilliseconds} ms');
+  } finally {
+    client.close(force: true);
+  }
 }
 
 Future<void> _run() async {
@@ -436,6 +460,6 @@ Future<void> _run() async {
   e2eUrls = _akamaiOnly;
   await _download('Akamai only', list[7]);
   e2eUrls = null;
-  await _leave('KILL', list.sublist(list.length - 3));
+  await _leave('KILL', list.reversed.take(3).toList());
   e2e('=== DONE');
 }
