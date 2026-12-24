@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert' show jsonDecode, jsonEncode, utf8;
-import 'dart:io' show Directory, File;
+import 'dart:io' show Directory, File, Platform;
 
 import 'package:PiliPlus/grpc/dm.dart';
 import 'package:PiliPlus/http/download.dart';
@@ -18,6 +18,7 @@ import 'package:PiliPlus/models_new/video/video_detail/episode.dart' as ugc;
 import 'package:PiliPlus/models_new/video/video_detail/page.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
 import 'package:PiliPlus/services/download/download_manager.dart';
+import 'package:PiliPlus/services/download/system_download.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
@@ -33,6 +34,7 @@ import 'package:PiliPlus/utils/subtitle_utils.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart'
     show kDebugMode, debugPrint, VoidCallback;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:path/path.dart' as path;
@@ -68,8 +70,67 @@ class DownloadService extends GetxService {
     }
   }
 
-  DownloadManager? _downloadManager;
-  DownloadManager? _audioDownloadManager;
+  DownloadTask? _downloadManager;
+  DownloadTask? _audioDownloadManager;
+
+  /// The system goes on when the user leaves the app. The last attempt is made
+  /// without it, in case it refuses something the app accepts.
+  DownloadTask _download({
+    required BiliDownloadEntryInfo entry,
+    required String url,
+    required String path,
+    int? expectedSize,
+    required void Function(int, int)? onReceiveProgress,
+    required void Function([Object? error]) onDone,
+  }) =>
+      SystemDownload.canUse(url) &&
+          (_failures[entry.cid] ?? 0) < _maxAttempts - 1
+      ? SystemDownload(
+          url: url,
+          path: path,
+          expectedSize: expectedSize,
+          onReceiveProgress: onReceiveProgress,
+          onDone: onDone,
+        )
+      : DownloadManager(
+          url: url,
+          path: path,
+          expectedSize: expectedSize,
+          onReceiveProgress: onReceiveProgress,
+          onDone: onDone,
+          prepare: Platform.isIOS ? () => SystemDownload.discard(path) : null,
+        );
+
+  /// Those that failed since the system stopped the app in the background.
+  final _interrupted = <int>{};
+  AppLifecycleListener? _lifecycleListener;
+  bool _isInBackground = false;
+  DateTime? _resumedAt;
+
+  /// Connections that broke in the background are only noticed afterwards.
+  bool get _hasJustResumed =>
+      _resumedAt != null &&
+      DateTime.now().difference(_resumedAt!).abs() < const Duration(seconds: 5);
+
+  void _onPause() {
+    _isInBackground = true;
+    if (curDownload.value?.status.isDownloading == true) {
+      SystemDownload.stayAwake();
+    }
+  }
+
+  void _onResume() {
+    if (!_isInBackground) return;
+    _isInBackground = false;
+    _resumedAt = DateTime.now();
+    if (_interrupted.isEmpty) return;
+    _interrupted
+      ..forEach(_failures.remove)
+      ..clear();
+    if (curDownload.value?.status.isDownloading != true) {
+      _scheduleNext(const Duration(seconds: 1));
+    }
+  }
 
   late Future<void> waitForInitialization;
 
@@ -83,6 +144,29 @@ class DownloadService extends GetxService {
   void onInit() {
     super.onInit();
     initDownloadList();
+    if (Platform.isIOS) {
+      _lifecycleListener = AppLifecycleListener(
+        onPause: _onPause,
+        onResume: _onResume,
+      );
+      waitForInitialization.then((_) => _continueRunning()).ignore();
+    }
+  }
+
+  @override
+  void onClose() {
+    _lifecycleListener?.dispose();
+    super.onClose();
+  }
+
+  /// The system may have gone on after it had to end the app.
+  Future<void> _continueRunning() async {
+    final running = await SystemDownload.running();
+    if (curDownload.value != null) return;
+    final entry = waitDownloadQueue.firstWhereOrNull(
+      (e) => running.any((file) => path.isWithin(e.entryDirPath, file)),
+    );
+    if (entry != null) queueDownload(entry);
   }
 
   void initDownloadList() {
@@ -619,6 +703,7 @@ class DownloadService extends GetxService {
       curDownload.value == entry && entry.status.isDownloading;
 
   Future<void> _startDownload(BiliDownloadEntryInfo entry) async {
+    SystemDownload.stayAwake();
     try {
       // Tried again after the video if it fails.
       await downloadDanmaku(entry: entry);
@@ -669,7 +754,8 @@ class DownloadService extends GetxService {
       switch (mediaFileInfo) {
         case Type1 mediaFileInfo:
           final first = mediaFileInfo.segmentList.first;
-          _downloadManager = DownloadManager(
+          _downloadManager = _download(
+            entry: entry,
             url: first.url,
             path: path.join(videoDir.path, PathUtils.videoNameType1),
             expectedSize: entry.totalBytes,
@@ -678,7 +764,8 @@ class DownloadService extends GetxService {
           );
           break;
         case Type2 mediaFileInfo:
-          _downloadManager = DownloadManager(
+          _downloadManager = _download(
+            entry: entry,
             url: mediaFileInfo.video.first.baseUrl,
             path: path.join(videoDir.path, PathUtils.videoNameType2),
             expectedSize: entry.totalBytes,
@@ -687,7 +774,8 @@ class DownloadService extends GetxService {
           );
           final audio = mediaFileInfo.audio;
           if (audio != null && audio.isNotEmpty) {
-            _audioDownloadManager = DownloadManager(
+            _audioDownloadManager = _download(
+              entry: entry,
               url: audio.first.baseUrl,
               path: path.join(videoDir.path, PathUtils.audioNameType2),
               onReceiveProgress: null,
@@ -728,6 +816,10 @@ class DownloadService extends GetxService {
 
   /// Goes on with the next download, or retries this one if none is left.
   void _onFailed(BiliDownloadEntryInfo entry) {
+    if (_hasJustResumed && !_isInBackground) {
+      return _scheduleNext(const Duration(seconds: 1));
+    }
+    if (_isInBackground) _interrupted.add(entry.cid);
     final count = _failures[entry.cid] = (_failures[entry.cid] ?? 0) + 1;
     _scheduleNext(Duration(seconds: 3 * count));
   }
