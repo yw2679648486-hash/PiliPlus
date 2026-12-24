@@ -60,7 +60,7 @@ jobs:
           mkdir -p out
           d=$(xcrun simctl get_app_container $id $b data)
           (xcrun simctl launch --console-pty $id $b > out/log.txt 2>&1 &)
-          for i in $(seq 1 90); do
+          for i in $(seq 1 110); do
             sleep 5
             [ $((i % 2)) = 0 ] && xcrun simctl io $id screenshot --type=jpeg out/$(printf %03d $i).jpg >/dev/null 2>&1
             find $d -name e2e.txt -exec cp {} out/e2e.txt \; 2>/dev/null

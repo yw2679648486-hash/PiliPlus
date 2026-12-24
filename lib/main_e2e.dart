@@ -1,6 +1,7 @@
 // Test entry: downloads, audio, videos of the old format and casting, with
 // addresses like those of servers near the user. Only on the test branch.
 import 'dart:async';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 
 import 'package:PiliPlus/e2e_log.dart';
@@ -9,9 +10,13 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/main.dart' as app;
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
+import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
+import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/pages/audio/online_controller.dart';
 import 'package:PiliPlus/pages/audio/view.dart';
+import 'package:PiliPlus/pages/download/detail/view.dart';
+import 'package:PiliPlus/pages/download/download/controller.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
@@ -19,6 +24,8 @@ import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
+import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:flutter/scheduler.dart';
 import 'package:get/get.dart';
 
 final _watch = Stopwatch()..start();
@@ -212,7 +219,109 @@ Future<void> _video(String title, dynamic item, {bool cast = false}) async {
   await _wait(1.5);
 }
 
+/// CPU time of this process in microseconds.
+final int Function() _clock = ffi.DynamicLibrary.process()
+    .lookupFunction<ffi.UnsignedLong Function(), int Function()>('clock');
+
+int _frames = 0;
+int _builds = 0;
+
+/// What playing costs, after it has settled.
+Future<void> _cost(String title) async {
+  final pl = PlPlayerController.instance;
+  final p = pl?.videoPlayerController;
+  for (final danmaku in [true, false]) {
+    pl?.enableShowDanmaku.value = danmaku;
+    await _wait(4);
+    final cpu = _clock();
+    final watch = Stopwatch()..start();
+    _frames = _builds = 0;
+    final pos = p?.state.position;
+    await _wait(8);
+    e2e(
+      'COST $title danmaku=$danmaku '
+      'cpu=${((_clock() - cpu) / watch.elapsedMicroseconds * 100).toStringAsFixed(1)}% '
+      'frames/s=${(_frames / 8).toStringAsFixed(1)} '
+      'build+raster ms/s=${(_builds / 8000).toStringAsFixed(1)} '
+      'played=${p?.state.position.inSeconds}-${pos?.inSeconds} '
+      'fps=${p?.getProperty('container-fps')} '
+      'codec=${p?.getProperty('video-format')} '
+      'size=${p?.state.width}x${p?.state.height} '
+      'hwdec=${p?.getProperty('hwdec-current')} '
+      'af=${p?.getProperty('af')} '
+      'render=${pl?.videoController?.rect.value} '
+      'buffering=${pl?.isBuffering.value} '
+      'transient=${SchedulerBinding.instance.transientCallbackCount}',
+    );
+  }
+  pl?.enableShowDanmaku.value = true;
+}
+
+Future<void> _compare() async {
+  e2e('=== COMPARE offline and online');
+  final BiliDownloadEntryInfo? entry =
+      Get.find<DownloadService>().downloadList.firstOrNull;
+  if (entry == null) return e2e('nothing downloaded');
+  final plays = PlPlayerController.instance;
+  e2e('player before $plays');
+  Get.put(DownloadController());
+  await _wait(1);
+  // Opened like the user does.
+  unawaited(
+    Get.to<void>(
+      DownloadDetailPage(
+        pageId: entry.pageId,
+        title: entry.title,
+        progress: ChangeNotifier(),
+      ),
+    ),
+  );
+  await _wait(2);
+  unawaited(
+    PageUtils.toVideoPage(
+      aid: entry.avid,
+      cid: entry.cid,
+      cover: entry.cover,
+      title: entry.showTitle,
+      extraArguments: {'sourceType': SourceType.file, 'entry': entry},
+    ),
+  );
+  await _wait(4);
+  await _cost('offline');
+  Get.back();
+  await _wait(1);
+  Get.back();
+  await _wait(3);
+  final cpu = _clock();
+  _frames = 0;
+  await _wait(4);
+  e2e('COST nothing cpu=${(_clock() - cpu) / 40000}% frames/s=${_frames / 4}');
+  unawaited(
+    PageUtils.toVideoPage(bvid: entry.bvid, cid: entry.cid, progress: 1000),
+  );
+  await _wait(5);
+  final c = VideoDetailController.e2e;
+  final same = c?.data.dash?.video
+      ?.where((e) => e.id == entry.videoQuality)
+      .firstOrNull;
+  if (same != null) {
+    c!.currentVideoQa.value = same.quality;
+    await c.updatePlayer();
+  }
+  await _wait(3);
+  await _cost('online');
+  Get.back();
+  await _wait(2);
+}
+
 Future<void> _run() async {
+  SchedulerBinding.instance.addTimingsCallback((timings) {
+    _frames += timings.length;
+    for (final t in timings) {
+      _builds +=
+          t.buildDuration.inMicroseconds + t.rasterDuration.inMicroseconds;
+    }
+  });
   await _wait(20);
   await _startNode();
   await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
@@ -230,6 +339,9 @@ Future<void> _run() async {
   VideoUtils.cdnService = CDNService.auto;
   e2eUrls = _nodeOnly;
   await _download('node', list[0]);
+  e2eUrls = null;
+  await _compare();
+  e2eUrls = _nodeOnly;
   await _audio('node', list[2]);
   await _video('node', list[3], cast: true);
   e2eFnval = 0;
