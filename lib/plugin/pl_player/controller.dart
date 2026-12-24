@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'dart:math' show max, min;
 import 'dart:ui' as ui;
 
+import 'package:PiliPlus/e2e_log.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -784,6 +785,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         return;
       }
       final seconds = min(30, 3 << min(_failures++, 4));
+      // ignore: avoid_print
+      e2eLog('E2E TOAST 视频打开失败，$seconds秒后重试');
       SmartDialog.showToast('视频打开失败，$seconds秒后重试');
       _failureTimer = Timer(Duration(seconds: seconds), () {
         _failureTimer = null;
@@ -1488,6 +1491,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
         })),
       stream.error.listen((String event) {
+        // ignore: avoid_print
+        e2eLog('E2E ERROR buffering=${isBuffering.value} buffered=${buffered.value} ${event.split('?').first}');
         if (dataSource is FileSource &&
             event.startsWith("Failed to open file")) {
           return;

@@ -1,0 +1,247 @@
+// Test entry: downloads, audio, videos of the old format and casting, with
+// addresses like those of servers near the user. Only on the test branch.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:PiliPlus/e2e_log.dart';
+import 'package:PiliPlus/grpc/bilibili/app/listener/v1.pbenum.dart';
+import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/main.dart' as app;
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
+import 'package:PiliPlus/models/common/video/base_quality.dart';
+import 'package:PiliPlus/pages/audio/online_controller.dart';
+import 'package:PiliPlus/pages/audio/view.dart';
+import 'package:PiliPlus/pages/video/controller.dart';
+import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/services/download/download_service.dart';
+import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
+import 'package:get/get.dart';
+
+final _watch = Stopwatch()..start();
+void e2e(Object? text) => e2eLog(
+  'E2E ${(_watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} $text',
+);
+
+String _host(String? url) => Uri.tryParse(url ?? '')?.authority ?? '-';
+
+/// A server that only knows its own addresses, without encryption and with a
+/// port, like those near the user.
+late final HttpServer _node;
+final _nodeUrls = <String, String>{};
+int _nodeRequests = 0;
+
+Future<void> _startNode() async {
+  final client = HttpClient()..autoUncompress = false;
+  _node = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  _node.listen((request) async {
+    _nodeRequests++;
+    final response = request.response;
+    try {
+      final upstream = await client.getUrl(
+        Uri.parse(_nodeUrls[request.uri.pathSegments[1]]!),
+      );
+      for (final name in ['range', 'referer', 'user-agent']) {
+        if (request.headers.value(name) case final value?) {
+          upstream.headers.set(name, value);
+        }
+      }
+      final result = await upstream.close();
+      response
+        ..statusCode = result.statusCode
+        ..contentLength = result.contentLength;
+      if (result.headers.value('content-range') case final range?) {
+        response.headers.set('content-range', range);
+      }
+      await response.addStream(result);
+      await response.close();
+    } catch (_) {
+      response.close().ignore();
+    }
+  });
+}
+
+Iterable<String> _nodeOnly(Iterable<String> urls) {
+  final real = urls.firstWhere(
+    (e) => !VideoUtils.isAkamai(e),
+    orElse: () => VideoUtils.getCdnUrl(urls, defaultCDNService: .cosov),
+  );
+  var id = _nodeUrls.entries.where((e) => e.value == real).firstOrNull?.key;
+  id ??= 'e2e${_nodeUrls.length}';
+  _nodeUrls[id] = real;
+  return ['http://localhost:${_node.port}/upgcxcode/$id/v.m4s?os=x'];
+}
+
+/// Only Akamai works, and only for bounded requests.
+Iterable<String> _akamaiOnly(Iterable<String> urls) => [
+  ...urls.where(VideoUtils.isAkamai),
+  'https://xy1x2x3x4xy.mcdn.bilivideo.cn:4483/upgcxcode/x/v.m4s?os=mcdn',
+];
+
+void main() {
+  app.main();
+  unawaited(
+    _run().catchError((Object e, StackTrace s) {
+      e2e('CRASH $e $s'.replaceAll('\n', ' '));
+      e2e('=== DONE');
+    }),
+  );
+}
+
+Future<void> _wait(double seconds) =>
+    Future.delayed(Duration(milliseconds: (seconds * 1000).toInt()));
+
+Future<void> _download(String title, dynamic item) async {
+  e2e('=== DOWNLOAD $title');
+  final requests = _nodeRequests;
+  final service = Get.find<DownloadService>();
+  final detail = await VideoHttp.videoIntro(bvid: item.bvid);
+  if (detail case Success(:final response)) {
+    service.downloadVideo(
+      page: response.pages!.first,
+      videoDetail: response,
+      videoQuality: VideoQuality.clear480,
+    );
+    var last = '';
+    final cid = response.pages!.first.cid;
+    for (var t = 0; t < 90; t++) {
+      await _wait(0.5);
+      final done = service.downloadList.where((e) => e.cid == cid).firstOrNull;
+      final entry =
+          done ??
+          service.waitDownloadQueue.where((e) => e.cid == cid).firstOrNull ??
+          service.curDownload.value;
+      final state =
+          'status=${entry?.status.name} '
+          'bytes=${entry?.downloadedBytes}/${entry?.totalBytes}';
+      if (state != last) e2e(state);
+      last = state;
+      if (done != null) {
+        final dir = Directory(done.entryDirPath);
+        for (final f in dir.listSync(recursive: true).whereType<File>()) {
+          e2e('file ${f.path.split('/').last} ${f.lengthSync()}');
+          if (f.path.endsWith('index.json')) {
+            e2e(
+              RegExp(r'https?://[^/"]+').allMatches(f.readAsStringSync()).map(
+                (e) => e[0],
+              ),
+            );
+          }
+        }
+        break;
+      }
+    }
+    e2e('node requests ${_nodeRequests - requests}');
+  } else {
+    e2e('no detail $detail');
+  }
+}
+
+Future<void> _audio(String title, dynamic item) async {
+  e2e('=== AUDIO $title');
+  final requests = _nodeRequests;
+  unawaited(
+    AudioPage.toAudioPage(
+      oid: item.aid,
+      subId: [item.cid],
+      itemType: 1,
+      from: PlaylistSource.UP_ARCHIVE,
+      start: const Duration(seconds: 30),
+    ),
+  );
+  var last = '';
+  for (var t = 0; t < 36; t++) {
+    await _wait(0.5);
+    final c = OnlineAudioController.e2e;
+    final state =
+        'pos=${c?.position.value}/${c?.duration.value} '
+        'playing=${c?.player?.state.playing} '
+        'url=${_host(c?.url)} line=${c?.lineInfo?.replaceAll('\n', ' ')} '
+        'list=${c?.playlist?.length}';
+    if (state != last) e2e(state);
+    last = state;
+    if (t == 22) {
+      e2e('--- next ${c?.playNext()}');
+    }
+  }
+  e2e('node requests ${_nodeRequests - requests}');
+  Get.back();
+  await _wait(1.5);
+}
+
+Future<void> _video(String title, dynamic item, {bool cast = false}) async {
+  e2e('=== VIDEO $title');
+  final requests = _nodeRequests;
+  unawaited(
+    PageUtils.toVideoPage(bvid: item.bvid, cid: item.cid, progress: 40000),
+  );
+  var last = '';
+  for (var t = 0; t < 32; t++) {
+    await _wait(0.5);
+    final pl = PlPlayerController.instance;
+    final c = VideoDetailController.e2e;
+    final p = pl?.videoPlayerController;
+    final state = [
+      'status=${pl?.playerStatus.name}',
+      'buffering=${pl?.isBuffering.value}',
+      'buffered=${pl?.buffered.value}',
+      'pos=${p?.state.position.inSeconds}',
+      'line=${c?.lineInfo?.replaceAll('\n', ' ')}',
+      'video=${_host(c?.videoUrl)}',
+      'audio=${_host(c?.audioUrl)}',
+    ].join(' ');
+    if (state != last) e2e(state);
+    last = state;
+    if (t == 20) {
+      e2e('--- seek');
+      unawaited(pl?.seekTo(const Duration(seconds: 80)));
+    }
+  }
+  e2e('node requests ${_nodeRequests - requests}');
+  if (cast) {
+    unawaited(VideoDetailController.e2e?.onCast());
+    await _wait(4);
+    e2e('cast route=${Get.currentRoute} url=${_host(Get.parameters['url'])}');
+    if (Get.currentRoute.startsWith('/dlna')) Get.back();
+    await _wait(1);
+  }
+  Get.back();
+  await _wait(1.5);
+}
+
+Future<void> _run() async {
+  await _wait(20);
+  await _startNode();
+  await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
+  final result = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  if (result is! Success<List>) {
+    e2e('no list: $result');
+    return;
+  }
+  // Short, for the downloads.
+  final list = [...(result as Success).response as List]
+    ..removeWhere((e) => (e.duration as int) < 120)
+    ..sort((a, b) => (a.duration as int).compareTo(b.duration as int));
+  e2e('videos ${list.map((e) => e.duration)}');
+
+  VideoUtils.cdnService = CDNService.auto;
+  e2eUrls = _nodeOnly;
+  await _download('node', list[0]);
+  await _audio('node', list[2]);
+  await _video('node', list[3], cast: true);
+  e2eFnval = 0;
+  await _video('old format, node', list[4]);
+  e2eUrls = null;
+  VideoUtils.cdnService = CDNService.hwov;
+  await _video('old format, hwov which is dead', list[5]);
+  e2eFnval = null;
+  await _audio('hwov which is dead', list[6]);
+  await _download('hwov which is dead', list[1]);
+  VideoUtils.cdnService = CDNService.auto;
+  e2eUrls = _akamaiOnly;
+  await _download('Akamai only', list[7]);
+  e2e('=== DONE');
+}

@@ -1,6 +1,7 @@
 import 'dart:async' show Timer, unawaited;
 
 import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
+import 'package:PiliPlus/e2e_log.dart';
 import 'package:PiliPlus/grpc/audio.dart';
 import 'package:PiliPlus/grpc/bilibili/app/listener/v1.pb.dart'
     show
@@ -68,9 +69,12 @@ class OnlineAudioController extends GetxController
 
   ListOrder order = .ORDER_NORMAL;
 
+  static OnlineAudioController? e2e;
+
   @override
   void onInit() {
     super.onInit();
+    e2e = this;
     final args = Get.arguments;
     oid = Int64(args['oid']);
     final id = args['id'];
@@ -186,6 +190,7 @@ class OnlineAudioController extends GetxController
 
   @override
   void onPlayerError(String error) {
+    e2eLog('E2E AUDIO ERROR ${error.split('?').first}');
     // Without the signature.
     _lastError = error.split('?').first;
     // One failure is reported as several errors.
@@ -613,14 +618,16 @@ class OnlineAudioController extends GetxController
 }
 
 extension on DashItem {
-  Iterable<String> get playUrls sync* {
+  Iterable<String> get playUrls => e2eUrls?.call(_playUrls) ?? _playUrls;
+  Iterable<String> get _playUrls sync* {
     yield baseUrl;
     yield* backupUrl;
   }
 }
 
 extension on ResponseUrl {
-  Iterable<String> get playUrls sync* {
+  Iterable<String> get playUrls => e2eUrls?.call(_playUrls) ?? _playUrls;
+  Iterable<String> get _playUrls sync* {
     yield url;
     yield* backupUrl;
   }

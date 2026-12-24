@@ -114,12 +114,7 @@ if ($platform.ToLower() -eq "ios") {
     } else {
         throw "$LASTEXITCODE"
     }
-    git apply $GeetestIOSPatch
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "$GeetestIOSPatch applied"
-    } else {
-        throw "$LASTEXITCODE"
-    }
+    # no simulator version of that plugin
 }
 
 Set-Location $env:FLUTTER_ROOT

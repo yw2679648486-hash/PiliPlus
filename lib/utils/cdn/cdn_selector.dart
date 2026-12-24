@@ -94,7 +94,7 @@ class CdnSelector {
   static final instance = CdnSelector();
 
   /// The mirrors that are reachable from most places.
-  static const mirrors = [
+  static List<CDNService> mirrors = [
     CDNService.cosov,
     CDNService.hw_08h,
     CDNService.hw_08ct,
