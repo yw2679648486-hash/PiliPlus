@@ -60,12 +60,23 @@ jobs:
           mkdir -p out
           d=$(xcrun simctl get_app_container $id $b data)
           (xcrun simctl launch --console-pty $id $b > out/log.txt 2>&1 &)
-          for i in $(seq 1 110); do
-            sleep 5
-            [ $((i % 2)) = 0 ] && xcrun simctl io $id screenshot --type=jpeg out/$(printf %03d $i).jpg >/dev/null 2>&1
+          for i in $(seq 1 340); do
+            sleep 2
+            [ $((i % 5)) = 0 ] && xcrun simctl io $id screenshot --type=jpeg out/$(printf %03d $i).jpg >/dev/null 2>&1
             find $d -name e2e.txt -exec cp {} out/e2e.txt \; 2>/dev/null
+            if [ -z "$left" ] && grep -q '=== BACKGROUND' out/e2e.txt; then
+              left=1; xcrun simctl launch $id com.apple.Preferences
+              for j in 1 2 3 4 5 6 7 8; do echo "$(date +%T) $(find $d -name '*.m4s*' -exec stat -f '%z %N' {} + | sed 's#/[^ ]*/##' | tr '\n' ' ')" >> out/background.txt; sleep 4; done
+              xcrun simctl launch $id $b
+            fi
+            if [ -z "$killed" ] && grep -q '=== KILL' out/e2e.txt; then
+              killed=1; xcrun simctl terminate $id $b
+              for j in 1 2 3 4 5; do echo "$(date +%T) $(find $d -name '*.m4s*' -exec stat -f '%z %N' {} + | sed 's#/[^ ]*/##' | tr '\n' ' ')" >> out/killed.txt; sleep 4; done
+              (xcrun simctl launch --console-pty $id $b > out/log2.txt 2>&1 &)
+            fi
             grep -q '=== DONE\|no list' out/e2e.txt && break
           done
+          cat out/background.txt out/killed.txt || true
           cut -c1-400 out/e2e.txt || tail -c 6000 out/log.txt
 
       - uses: actions/upload-artifact@v7

@@ -314,7 +314,86 @@ Future<void> _compare() async {
   await _wait(2);
 }
 
+String _files(BiliDownloadEntryInfo entry) => [
+  for (final f in Directory(
+    entry.entryDirPath,
+  ).listSync(recursive: true).whereType<File>())
+    if (f.path.contains('.m4s'))
+      '${f.path.split('/').last}=${f.lengthSync()}',
+].join(' ');
+
+/// The script leaves the app when it sees the title, and comes back.
+Future<void> _leave(String title, List items) async {
+  final service = Get.find<DownloadService>();
+  final cids = <int>{};
+  for (final item in items) {
+    final detail = await VideoHttp.videoIntro(bvid: item.bvid);
+    if (detail case Success(:final response)) {
+      cids.add(response.pages!.first.cid!);
+      service.downloadVideo(
+        page: response.pages!.first,
+        videoDetail: response,
+        videoQuality: VideoQuality.high1080,
+      );
+    }
+  }
+  e2e('leaving, seconds ${items.map((e) => e.duration)}');
+  for (var t = 0; t < 100; t++) {
+    if ((service.curDownload.value?.downloadedBytes ?? 0) > 1000000) break;
+    await _wait(0.2);
+  }
+  e2e('=== $title');
+  final states = <String>{};
+  for (var t = 0; t < 80; t++) {
+    final e = service.curDownload.value;
+    final done = service.downloadList.where((e) => cids.contains(e.cid));
+    final state =
+        'current=${e?.status.name} ${e?.downloadedBytes}/${e?.totalBytes} '
+        'done=${done.map((e) => e.totalBytes)} '
+        'app=${SchedulerBinding.instance.lifecycleState?.name}';
+    if (states.add(state)) e2e(state);
+    if (done.length == cids.length) break;
+    await _wait(1);
+  }
+  for (final e in [...service.downloadList, ...service.waitDownloadQueue]) {
+    if (cids.contains(e.cid)) {
+      e2e('${e.status.name} ${_files(e)}');
+      await service.deleteDownload(
+        entry: e,
+        removeList: true,
+        removeQueue: true,
+        downloadNext: false,
+      );
+    }
+  }
+}
+
+/// After the app has been ended and started again.
+Future<void> _afterKill() async {
+  final service = Get.find<DownloadService>();
+  final entry = service.waitDownloadQueue.firstOrNull;
+  if (entry != null) e2e('at start ${_files(entry)}');
+  final states = <String>{};
+  for (var t = 0; t < 60; t++) {
+    final e = service.curDownload.value;
+    final state =
+        'current=${e?.status.name} ${e?.downloadedBytes}/${e?.totalBytes} '
+        'waiting=${service.waitDownloadQueue.length} '
+        'done=${service.downloadList.map((e) => e.totalBytes)}';
+    if (states.add(state)) e2e(state);
+    if (service.waitDownloadQueue.isEmpty) break;
+    await _wait(1);
+  }
+  e2e('=== DONE');
+}
+
 Future<void> _run() async {
+  final log = File('${Directory.systemTemp.path}/e2e.txt');
+  if (log.existsSync() && log.readAsStringSync().contains('=== KILL')) {
+    e2e('=== STARTED AGAIN');
+    await _wait(3);
+    return _afterKill();
+  }
   SchedulerBinding.instance.addTimingsCallback((timings) {
     _frames += timings.length;
     for (final t in timings) {
@@ -341,6 +420,7 @@ Future<void> _run() async {
   await _download('node', list[0]);
   e2eUrls = null;
   await _compare();
+  await _leave('BACKGROUND', list.sublist(list.length - 5));
   e2eUrls = _nodeOnly;
   await _audio('node', list[2]);
   await _video('node', list[3], cast: true);
@@ -355,5 +435,7 @@ Future<void> _run() async {
   VideoUtils.cdnService = CDNService.auto;
   e2eUrls = _akamaiOnly;
   await _download('Akamai only', list[7]);
+  e2eUrls = null;
+  await _leave('KILL', list.sublist(list.length - 3));
   e2e('=== DONE');
 }
