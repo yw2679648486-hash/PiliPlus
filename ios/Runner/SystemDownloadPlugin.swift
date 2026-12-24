@@ -33,9 +33,6 @@ final class SystemDownloadPlugin: NSObject, FlutterPlugin {
       PartDownloader.shared.stayAwake()
       return result(nil)
     }
-    if call.method == "running" {
-      return PartDownloader.shared.running { reply($0) }
-    }
     guard let path = arguments["path"] as? String else {
       return result(
         FlutterError(code: "arguments", message: "no path", details: nil))
@@ -169,11 +166,6 @@ final class PartDownloader: NSObject, URLSessionDownloadDelegate {
   }
 
   // MARK: Requests
-
-  /// Paths of what is being downloaded.
-  func running(completion: @escaping ([String]) -> Void) {
-    whenReady { completion(Array(self.jobs.keys)) }
-  }
 
   /// Finishes what an earlier download has left.
   func prepare(_ path: String, completion: @escaping ([String: Any]) -> Void) {

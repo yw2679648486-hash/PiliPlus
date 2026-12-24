@@ -149,7 +149,7 @@ class DownloadService extends GetxService {
         onPause: _onPause,
         onResume: _onResume,
       );
-      waitForInitialization.then((_) => _continueRunning()).ignore();
+      waitForInitialization.then((_) => _continueInterrupted()).ignore();
     }
   }
 
@@ -159,14 +159,31 @@ class DownloadService extends GetxService {
     super.onClose();
   }
 
-  /// The system may have gone on after it had to end the app.
-  Future<void> _continueRunning() async {
-    final running = await SystemDownload.running();
-    if (curDownload.value != null) return;
-    final entry = waitDownloadQueue.firstWhereOrNull(
-      (e) => running.any((file) => path.isWithin(e.entryDirPath, file)),
-    );
-    if (entry != null) queueDownload(entry);
+  /// Of what is being downloaded, until it is done, paused or given up.
+  static int? get _activeCid =>
+      GStorage.localCache.get(LocalCacheKey.activeDownload);
+  static void _setActiveCid(int? cid) {
+    if (cid != _activeCid) {
+      GStorage.localCache.put(LocalCacheKey.activeDownload, cid);
+    }
+  }
+
+  /// Goes on with what was interrupted when the app ended. The system may have
+  /// done some of it meanwhile.
+  static void continueInterrupted() {
+    if (Platform.isIOS && _activeCid != null) Get.find<DownloadService>();
+  }
+
+  void _continueInterrupted() {
+    final cid = _activeCid;
+    if (cid == null || curDownload.value != null) return;
+    final entry = waitDownloadQueue.firstWhereOrNull((e) => e.cid == cid);
+    if (entry != null) {
+      queueDownload(entry);
+    } else {
+      // It was the last thing to be noted that it is done.
+      nextDownload();
+    }
   }
 
   void initDownloadList() {
@@ -422,6 +439,7 @@ class DownloadService extends GetxService {
       curEntry!.status = .wait;
     }
 
+    _setActiveCid(entry.cid);
     _curCid = entry.cid;
     curDownload.value = entry..status = .getPlayUrl;
     waitDownloadQueue.refresh();
@@ -937,7 +955,11 @@ class DownloadService extends GetxService {
         waitDownloadQueue.firstWhereOrNull(
           (e) => e.status.isFailed && (_failures[e.cid] ?? 0) < _maxAttempts,
         );
-    if (next != null) _queueDownload(next);
+    if (next != null) {
+      _queueDownload(next);
+    } else if (_interrupted.isEmpty) {
+      _setActiveCid(null);
+    }
   }
 
   Future<void> deleteDownload({
@@ -990,6 +1012,7 @@ class DownloadService extends GetxService {
     required bool isDelete,
     bool downloadNext = true,
   }) async {
+    _setActiveCid(null);
     await _downloadManager?.cancel(isDelete: isDelete);
     await _audioDownloadManager?.cancel(isDelete: isDelete);
     _downloadManager = null;
