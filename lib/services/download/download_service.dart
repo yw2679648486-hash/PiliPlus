@@ -637,6 +637,7 @@ class DownloadService extends GetxService {
       final qaBefore = entry.preferedVideoQuality;
       final mediaFileInfo = await DownloadHttp.getVideoUrl(
         entry: entry,
+        retry: (_failures[entry.cid] ?? 0) > 0,
         ep: entry.ep,
         source: entry.source,
         pageData: entry.pageData,

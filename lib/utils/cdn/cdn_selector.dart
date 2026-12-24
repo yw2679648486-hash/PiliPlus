@@ -2,22 +2,34 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:PiliPlus/http/browser_ua.dart';
-import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/utils/cdn/range_relay.dart';
+import 'package:PiliPlus/utils/connectivity_utils.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:flutter/foundation.dart';
 
 /// A way to get a video.
 @immutable
 class CdnLine {
-  const CdnLine({required this.key, required this.url, required this.name});
+  const CdnLine({
+    required this.key,
+    required this.url,
+    required this.name,
+    this.label,
+    this.grpc = false,
+  });
 
   /// Tells it apart from the others of a video, and recognizes it for others.
   final String key;
   final String url;
   final String name;
+
+  /// What the user sees, [name] if `null`.
+  final String? label;
+
+  /// Whether [url] is meant for the app of Bilibili rather than its website.
+  final bool grpc;
 
   @override
   String toString() => '$name $key';
@@ -42,9 +54,9 @@ class CdnProbe {
 
   @override
   String toString() => isOk
-      ? '${line.name} ${(bps / 1e6).toStringAsFixed(0)}Mbps'
+      ? '${line.label ?? line.name} ${(bps / 1e6).toStringAsFixed(0)}Mbps'
             '/${latency?.inMilliseconds}毫秒'
-      : '${line.name} 失败${error == null ? '' : '($error)'}';
+      : '${line.label ?? line.name} 失败${error == null ? '' : '($error)'}';
 }
 
 @immutable
@@ -57,6 +69,8 @@ class CdnChoice {
   final bool isOk;
   final List<CdnProbe> probes;
 }
+
+typedef RelayFunction = Future<String?> Function(String url, {bool grpc});
 
 typedef ProbeFunction = Future<CdnProbe> Function(
   CdnLine line, {
@@ -74,7 +88,7 @@ class CdnSelector {
   CdnSelector({
     @visibleForTesting this.probe = measure,
     @visibleForTesting this.now = DateTime.now,
-    @visibleForTesting Future<String?> Function(String url)? relay,
+    @visibleForTesting RelayFunction? relay,
   }) : _relay = relay ?? RangeRelay.instance.relay;
 
   static final instance = CdnSelector();
@@ -96,7 +110,7 @@ class CdnSelector {
 
   final ProbeFunction probe;
   final DateTime Function() now;
-  final Future<String?> Function(String url) _relay;
+  final RelayFunction _relay;
 
   final _history = <String, List<({DateTime time, double bps})>>{};
 
@@ -120,6 +134,52 @@ class CdnSelector {
     }
   }
 
+  /// The addresses to use for each of [parts], which belong together, with the
+  /// line that the user chose or the best one.
+  ///
+  /// With [retry] a line is looked for in any case, since the last one failed.
+  /// [relay] is for this device only, others can't connect to it.
+  Future<List<CdnLine>> linesFor(
+    List<Iterable<String>> parts, {
+    required double neededBps,
+    bool isAudio = false,
+    bool grpc = false,
+    bool retry = false,
+    bool relay = true,
+  }) async {
+    if (parts.isEmpty) return const [];
+    if (VideoUtils.cdnService != CDNService.auto && !retry) {
+      return [
+        for (final urls in parts)
+          CdnLine(
+            key: 'chosen',
+            url: VideoUtils.getCdnUrl(urls, isAudio: isAudio),
+            name: VideoUtils.cdnService.name,
+            grpc: grpc,
+          ),
+      ];
+    }
+    if (PlatformUtils.isMobile) isWiFi = await ConnectivityUtils.isWiFi;
+    final line = (await choose(
+      parts.first,
+      neededBps: neededBps,
+      verify: retry,
+      grpc: grpc,
+      relay: relay,
+    )).line;
+    return [
+      line,
+      // Measuring each of them would take too long.
+      for (final urls in parts.skip(1))
+        await linesOf(urls, grpc: grpc, relay: relay).then(
+          (lines) => lines.firstWhere(
+            (e) => e.key == line.key,
+            orElse: () => lines.first,
+          ),
+        ),
+    ];
+  }
+
   /// The line to open a video with. If [verify] is set, those that did well
   /// before are asked too.
   Future<CdnChoice> choose(
@@ -127,8 +187,10 @@ class CdnSelector {
     required double neededBps,
     Set<String> avoid = const {},
     bool verify = false,
+    bool grpc = false,
+    bool relay = true,
   }) async {
-    final lines = _sort(await linesOf(urls), avoid);
+    final lines = _sort(await linesOf(urls, grpc: grpc, relay: relay), avoid);
     final first = lines.first;
     if (!verify) {
       if (_isTrusted(first, neededBps)) return CdnChoice(first, isOk: true);
@@ -242,14 +304,25 @@ class CdnSelector {
   /// All ways to get a video, in order of preference: as Bilibili gave them to
   /// this user, then from other mirrors.
   @visibleForTesting
-  Future<List<CdnLine>> linesOf(Iterable<String> urls) async {
+  Future<List<CdnLine>> linesOf(
+    Iterable<String> urls, {
+    bool grpc = false,
+    bool relay = true,
+  }) async {
     final lines = <String, CdnLine>{};
+    final labels = <String, int>{};
     void add(String kind, String url, [String? name]) {
-      final key = '$kind>${Uri.tryParse(url)?.host}';
-      lines[key] ??= CdnLine(
+      // They are signed in another way for the app.
+      final key = '${grpc ? 'app-' : ''}$kind>${Uri.tryParse(url)?.host}';
+      if (lines.containsKey(key)) return;
+      final label = CDNService.labelOf(url);
+      final count = labels[label] = (labels[label] ?? 0) + 1;
+      lines[key] = CdnLine(
         key: key,
         url: url,
         name: name ?? CDNService.shortNameOf(url),
+        label: count == 1 ? label : '$label（$count）',
+        grpc: grpc,
       );
     }
 
@@ -282,8 +355,8 @@ class CdnSelector {
         add(kind, VideoUtils.onHost(sources.first, service.host!));
       }
     }
-    if (akamai.isNotEmpty) {
-      final url = await _relay(akamai.first);
+    if (akamai.isNotEmpty && relay) {
+      final url = await _relay(akamai.first, grpc: grpc);
       if (url != null) add('relay', url, 'akamai');
     }
     if (lines.isEmpty) {
@@ -345,9 +418,10 @@ class CdnSelector {
     // Enough to tell, and little compared to the video.
     final maxBytes = (neededBps / 8 * 0.3).clamp(1536 * 1024, 4096 * 1024);
 
+    final (userAgent, referer) = playerHeaders(line.grpc);
     final client = HttpClient()
       ..connectionTimeout = timeout
-      ..userAgent = BrowserUa.pc;
+      ..userAgent = userAgent;
     final watch = Stopwatch()..start();
     Duration? first;
     final meter = SpeedMeter();
@@ -359,10 +433,11 @@ class CdnSelector {
 
     Future<void> download() async {
       final request = await client.getUrl(url);
-      request.headers
-        ..set(HttpHeaders.refererHeader, HttpString.baseUrl)
-        // Like the player, some lines only accept requests without an end.
-        ..set(HttpHeaders.rangeHeader, 'bytes=$offset-');
+      if (referer != null) {
+        request.headers.set(HttpHeaders.refererHeader, referer);
+      }
+      // Like the player, some lines only accept requests without an end.
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-');
       final response = await request.close();
       if (response.statusCode ~/ 100 != 2) {
         throw HttpException('${response.statusCode}', uri: url);

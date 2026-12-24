@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:PiliPlus/http/browser_ua.dart';
-import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:flutter/foundation.dart';
 
@@ -26,30 +24,31 @@ class RangeRelay {
   Future<bool>? _starting;
   final _client = HttpClient()
     ..autoUncompress = false
-    ..connectionTimeout = const Duration(seconds: 8)
-    ..userAgent = BrowserUa.pc;
+    ..connectionTimeout = const Duration(seconds: 8);
 
   /// Only these addresses can be asked for.
-  final _urls = <String, Uri>{};
+  final _urls = <String, ({Uri url, bool grpc})>{};
   final _random = math.Random.secure();
 
-  static const _maxUrls = 40;
+  static const _maxUrls = 200;
   static const _maxRetries = 3;
 
   static bool isRelayed(String url) =>
       Uri.tryParse(url)?.host == InternetAddress.loopbackIPv4.address;
 
   /// The address for the player, `null` if there is no server.
-  Future<String?> relay(String url) async {
+  ///
+  /// [grpc] tells how to ask for it, see [playerHeaders].
+  Future<String?> relay(String url, {bool grpc = false}) async {
     if (!await ensureRunning()) return null;
-    final uri = Uri.parse(url);
-    var id = _urls.entries.where((e) => e.value == uri).firstOrNull?.key;
+    final target = (url: Uri.parse(url), grpc: grpc);
+    var id = _urls.entries.where((e) => e.value == target).firstOrNull?.key;
     if (id == null) {
       id = [
         for (var i = 0; i < 4; i++)
           _random.nextInt(1 << 32).toRadixString(16).padLeft(8, '0'),
       ].join();
-      _urls[id] = uri;
+      _urls[id] = target;
       if (_urls.length > _maxUrls) _urls.remove(_urls.keys.first);
     }
     final deadline = VideoUtils.getPlayUrlDeadline([url]);
@@ -111,17 +110,18 @@ class RangeRelay {
 
   Future<void> _handle(HttpRequest request) async {
     final response = request.response..bufferOutput = false;
-    final url = _urls[request.uri.pathSegments.firstOrNull];
+    final target = _urls[request.uri.pathSegments.firstOrNull];
     final range = RegExp(
       r'^bytes=(\d+)-(\d*)$',
     ).firstMatch(request.headers.value(HttpHeaders.rangeHeader) ?? 'bytes=0-');
-    if (url == null || range == null || request.method != 'GET') {
-      response.statusCode = url == null
+    if (target == null || range == null || request.method != 'GET') {
+      response.statusCode = target == null
           ? HttpStatus.notFound
           : HttpStatus.badRequest;
       return response.close().then((_) {}, onError: (_) {});
     }
 
+    final (userAgent, referer) = playerHeaders(target.grpc);
     var position = int.parse(range.group(1)!);
     final last = int.tryParse(range.group(2)!);
     int? end;
@@ -142,10 +142,13 @@ class RangeRelay {
           ?last,
           ?end,
         ].reduce(math.min);
-        final upstream = await _client.getUrl(url);
+        final upstream = await _client.getUrl(target.url);
         upstream.headers
-          ..set(HttpHeaders.refererHeader, HttpString.baseUrl)
+          ..set(HttpHeaders.userAgentHeader, userAgent)
           ..set(HttpHeaders.rangeHeader, 'bytes=$position-$partEnd');
+        if (referer != null) {
+          upstream.headers.set(HttpHeaders.refererHeader, referer);
+        }
         final part = await upstream.close().timeout(timeout);
         final size = int.tryParse(
           part.headers.value(HttpHeaders.contentRangeHeader)?.split('/').last ??
@@ -157,6 +160,11 @@ class RangeRelay {
           response.statusCode = part.statusCode ~/ 100 == 2
               ? HttpStatus.badGateway
               : part.statusCode;
+          // Downloads tell from it whether they are complete.
+          if (part.headers.value(HttpHeaders.contentRangeHeader)
+              case final contentRange?) {
+            response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
+          }
           await response.close();
           return;
         }

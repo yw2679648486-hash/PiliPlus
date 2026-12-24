@@ -11,12 +11,14 @@ void main() {
   late RangeRelay relay;
   late HttpClient client;
   late List<String> ranges;
+  late List<(String?, String?)> askers;
   late bool Function(int request) fails;
   late bool Function(int request) isSilent;
 
   setUp(() async {
     HttpOverrides.global = null;
     ranges = [];
+    askers = [];
     fails = (_) => false;
     client = HttpClient();
     relay = RangeRelay(
@@ -28,6 +30,10 @@ void main() {
       ..listen((request) async {
         final range = request.headers.value('range')!;
         ranges.add(range);
+        askers.add((
+          request.headers.value('user-agent'),
+          request.headers.value('referer'),
+        ));
         final response = request.response;
         final match = RegExp(r'^bytes=(\d+)-(\d+)$').firstMatch(range);
         // like Akamai
@@ -37,6 +43,12 @@ void main() {
         }
         final start = int.parse(match[1]!);
         final end = min(int.parse(match[2]!), data.length - 1);
+        if (start >= data.length) {
+          response
+            ..statusCode = HttpStatus.requestedRangeNotSatisfiable
+            ..headers.set('content-range', 'bytes */${data.length}');
+          return response.close();
+        }
         response
           ..statusCode = HttpStatus.partialContent
           ..contentLength = end - start + 1
@@ -86,6 +98,22 @@ void main() {
     final (_, body) = await get(url);
     expect(body, data);
     expect(ranges, everyElement(matches(r'^bytes=\d+-\d+$')));
+  });
+
+  test('tells that there is nothing left', () async {
+    final url = (await relay.relay(original()))!;
+    final (response, body) = await get(url, 'bytes=${data.length}-');
+    expect(response.statusCode, 416);
+    expect(response.headers.value('content-range'), 'bytes */${data.length}');
+    expect(body, isEmpty);
+  });
+
+  test('asks like the player', () async {
+    for (final grpc in [false, true]) {
+      final url = (await relay.relay(original(), grpc: grpc))!;
+      await get(url, 'bytes=0-9');
+      expect(askers.last, playerHeaders(grpc));
+    }
   });
 
   test('serves a part', () async {

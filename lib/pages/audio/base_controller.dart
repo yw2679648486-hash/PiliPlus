@@ -8,6 +8,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService;
+import 'package:PiliPlus/utils/cdn/range_relay.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -132,6 +133,10 @@ mixin BaseAudioController<T>
 
   Future<void> onPlay() async {
     if (player == null) return;
+    if (_url case final url? when RangeRelay.isRelayed(url)) {
+      await RangeRelay.instance.ensureRunning();
+      if (player == null) return;
+    }
     await player!.play();
     await audioSessionHandler?.setActive(true);
   }
@@ -163,6 +168,20 @@ mixin BaseAudioController<T>
 
   bool? _grpcHeader;
 
+  String? _url;
+  String? get url => _url;
+
+  /// Where the last one was started, also if it couldn't be opened.
+  Duration? lastStart;
+
+  /// What failed may have been unimportant. It is only idle if nothing could
+  /// be opened.
+  bool get hasFailedToOpen => player?.getProperty('idle-active') == 'yes';
+
+  void onPlayerError(String error) {}
+
+  String? get lineInfo => null;
+
   void _setMediaHeaderIfNeeded(bool grpc) {
     if (isFileSource || _grpcHeader == grpc) return;
     _grpcHeader = grpc;
@@ -178,6 +197,8 @@ mixin BaseAudioController<T>
     await _initPlayerIfNeeded();
     if (player == null) return;
     _setMediaHeaderIfNeeded(grpc);
+    _url = url;
+    lastStart = start;
     await player!.open(Media(url, start: start), play: false);
     await onPlay();
     start = null;
@@ -215,6 +236,7 @@ mixin BaseAudioController<T>
     }
     final stream = player!.stream;
     subscriptions = [
+      stream.error.listen(onPlayerError),
       stream.position.listen((position) {
         if (isDragging) return;
         final seconds = position.inSeconds;

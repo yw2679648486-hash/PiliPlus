@@ -726,21 +726,54 @@ class VideoDetailController extends GetxController
     speed: plPlayerController.playbackSpeed,
   );
 
+  /// Forgets what happened with another video.
+  void _resetLines() {
+    final cid = this.cid.value;
+    if (_linesCid == cid) return;
+    _linesCid = cid;
+    _slowLines.clear();
+    _lineSwitches = 0;
+    _toldSlowNetwork = false;
+    _reconnects = 0;
+    _openFailures = 0;
+    _lastSwitchCheck
+      ..stop()
+      ..reset();
+  }
+
+  /// Finds a line for a video of the old format, and sets its address.
+  Future<void> _chooseLineOfFiles(List<Durl> files) async {
+    _resetLines();
+    ++_lineRequest;
+    _isChoosingLine = false;
+    _line = _audioLine = null;
+    _probes = const [];
+    final lines = await CdnSelector.instance.linesFor(
+      [for (final file in files) file.playUrls],
+      neededBps: CdnSelector.neededBps(
+        null,
+        speed: plPlayerController.playbackSpeed,
+      ),
+      retry: _openFailures > 0,
+    );
+    if (lines.first.key != 'chosen') _line = lines.first;
+    if (lines.length == 1) {
+      videoUrl = lines.single.url;
+      return;
+    }
+    // it will cause all files to be opened simultaneously
+    // TODO: refa
+    final sb = StringBuffer('edl://!no_chapters;');
+    for (final (i, CdnLine(:url)) in lines.indexed) {
+      sb.write('%${url.length}%$url,length=${files[i].length! / 1000};');
+    }
+    videoUrl = sb.toString();
+  }
+
   /// Finds lines for [firstVideo] and [audio], and sets their addresses.
   /// Returns `false` if the result came too late to be used.
   Future<bool> _chooseLine(AudioItem? audio) async {
-    final cid = this.cid.value;
-    if (_linesCid != cid) {
-      _linesCid = cid;
-      _slowLines.clear();
-      _lineSwitches = 0;
-      _toldSlowNetwork = false;
-      _reconnects = 0;
-      _openFailures = 0;
-      _lastSwitchCheck
-        ..stop()
-        ..reset();
-    }
+    _resetLines();
     // Also if the line that the user chose couldn't be opened.
     if (VideoUtils.cdnService == CDNService.auto || _openFailures > 0) {
       return await _findLines(audio) != null;
@@ -789,13 +822,24 @@ class VideoDetailController extends GetxController
 
   /// Opens the video with another line, or once more, if that is likely to help.
   Future<bool> _onProblem(Duration position, LoadProblem problem) async {
-    if (isClosed ||
-        isQuerying ||
-        _isChoosingLine ||
-        videoUrl == null ||
-        data.dash == null ||
-        // The user entered another address.
-        videoUrl != (_line?.url ?? VideoUtils.getCdnUrl(firstVideo.playUrls))) {
+    if (isClosed || isQuerying || _isChoosingLine || videoUrl == null) {
+      return false;
+    }
+    if (data.dash == null) {
+      // The user may have entered another address.
+      if (problem != .failed ||
+          videoUrl != firstVideo.baseUrl ||
+          _openFailures >= _maxOpenFailures) {
+        return false;
+      }
+      _openFailures++;
+      playedTime = position;
+      await queryVideoUrl(fromReset: true);
+      return true;
+    }
+    if (
+    // The user entered another address.
+    videoUrl != (_line?.url ?? VideoUtils.getCdnUrl(firstVideo.playUrls))) {
       return false;
     }
     if (problem == .failed) return _onOpenFailed(position);
@@ -902,8 +946,11 @@ class VideoDetailController extends GetxController
 
   /// 当前线路，用于显示
   String? get lineInfo {
-    final url = videoUrl;
+    var url = videoUrl;
     if (url == null || url.isEmpty || isFileSource) return null;
+    if (url.startsWith('edl://')) {
+      url = _line?.url ?? url.substring(url.indexOf('http'));
+    }
     final name = CDNService.describe(url);
     final error = plPlayerController.lastError;
     final probes = _line == null ? const <CdnProbe>[] : _probes;
@@ -1161,18 +1208,8 @@ class VideoDetailController extends GetxController
       final dash = data.dash;
       if (dash == null) {
         if (data.durl case final durl?) {
-          // it will cause all files to be opened simultaneously
-          if (durl.length > 1) {
-            // TODO: refa
-            final sb = StringBuffer('edl://!no_chapters;');
-            for (var i in durl) {
-              final video = VideoUtils.getCdnUrl(i.playUrls);
-              sb.write('%${video.length}%$video,length=${i.length! / 1000};');
-            }
-            videoUrl = sb.toString();
-          } else {
-            videoUrl = VideoUtils.getCdnUrl(durl.single.playUrls);
-          }
+          await _chooseLineOfFiles(durl);
+          if (isClosed || queryCid != cid.value) return;
 
           audioUrl = '';
 
@@ -1865,14 +1902,22 @@ class VideoDetailController extends GetxController
       playurlType: epId != null ? 2 : 1,
       qn: currentVideoQa.value?.code,
     );
-    SmartDialog.dismiss();
     if (res case Success(:final response)) {
       final first = response.durl?.firstOrNull;
       if (first == null || first.playUrls.isEmpty) {
+        SmartDialog.dismiss();
         SmartDialog.showToast('不支持投屏');
         return;
       }
-      final url = VideoUtils.getCdnUrl(first.playUrls);
+      // The TV asks for it itself.
+      final url = (await CdnSelector.instance.linesFor(
+        [first.playUrls],
+        neededBps: CdnSelector.neededBps(null),
+        grpc: true,
+        relay: false,
+      )).single.url;
+      SmartDialog.dismiss();
+      if (isClosed) return;
 
       String? title;
       try {
@@ -1897,6 +1942,7 @@ class VideoDetailController extends GetxController
         },
       );
     } else {
+      SmartDialog.dismiss();
       res.toast();
     }
   }

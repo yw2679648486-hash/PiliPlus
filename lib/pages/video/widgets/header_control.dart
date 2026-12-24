@@ -699,7 +699,11 @@ class HeaderControlState extends State<HeaderControl>
             },
     ).wait;
     if (!context.mounted) return;
-    final hwdec = player.getProperty('hwdec-current');
+    final hwdec = switch (player.getProperty('hwdec-current')) {
+      '' => '没有画面',
+      'no' => '软件解码',
+      final name => '硬件解码（$name）',
+    };
     final volume = player.getProperty('volume');
     final renderSize = PlPlayerController.instance?.videoController?.rect.value;
     final power = [
@@ -732,69 +736,65 @@ class HeaderControlState extends State<HeaderControl>
                   children: [
                     ListTile(
                       dense: true,
-                      title: const Text("Resolution"),
+                      title: const Text('分辨率'),
                       subtitle: Text('${state.width}x${state.height}'),
                       onTap: () => Utils.copyText(
-                        'Resolution\n${state.width}x${state.height}',
+                        '分辨率\n${state.width}x${state.height}',
                       ),
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text("VideoParams"),
+                      title: const Text('画面参数'),
                       subtitle: Text(state.videoParams.toString()),
-                      onTap: () =>
-                          Utils.copyText('VideoParams\n${state.videoParams}'),
+                      onTap: () => Utils.copyText('画面参数\n${state.videoParams}'),
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text("AudioParams"),
+                      title: const Text('声音参数'),
                       subtitle: Text(state.audioParams.toString()),
-                      onTap: () =>
-                          Utils.copyText('AudioParams\n${state.audioParams}'),
+                      onTap: () => Utils.copyText('声音参数\n${state.audioParams}'),
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text("Media"),
+                      title: const Text('播放地址'),
                       subtitle: Text(state.playlist.toString()),
-                      onTap: () => Utils.copyText('Media\n${state.playlist}'),
+                      onTap: () => Utils.copyText('播放地址\n${state.playlist}'),
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text("AudioTrack"),
+                      title: const Text('音轨'),
                       subtitle: Text(state.track.audio.toString()),
-                      onTap: () =>
-                          Utils.copyText('AudioTrack\n${state.track.audio}'),
+                      onTap: () => Utils.copyText('音轨\n${state.track.audio}'),
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text("VideoTrack"),
+                      title: const Text('视频轨'),
                       subtitle: Text(state.track.video.toString()),
-                      onTap: () =>
-                          Utils.copyText('VideoTrack\n${state.track.video}'),
+                      onTap: () => Utils.copyText('视频轨\n${state.track.video}'),
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text("rate"),
+                      title: const Text('倍速'),
                       subtitle: Text(state.rate.toString()),
-                      onTap: () => Utils.copyText('rate\n${state.rate}'),
+                      onTap: () => Utils.copyText('倍速\n${state.rate}'),
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text("Volume"),
+                      title: const Text('音量'),
                       subtitle: Text(volume),
-                      onTap: () => Utils.copyText('Volume\n$volume'),
+                      onTap: () => Utils.copyText('音量\n$volume'),
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text('hwdec'),
+                      title: const Text('解码方式'),
                       subtitle: Text(hwdec),
-                      onTap: () => Utils.copyText('hwdec\n$hwdec'),
+                      onTap: () => Utils.copyText('解码方式\n$hwdec'),
                     ),
                     ListTile(
                       dense: true,
                       title: const Text('发热相关'),
                       subtitle: Text(power),
-                      onTap: () => Utils.copyText('hwdec：$hwdec\n$power'),
+                      onTap: () => Utils.copyText('解码方式：$hwdec\n$power'),
                     ),
                     if (line != null)
                       ListTile(

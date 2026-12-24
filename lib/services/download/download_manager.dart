@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
-import 'package:PiliPlus/utils/extension/string_ext.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -99,18 +99,25 @@ class DownloadManager {
     onDone();
   }
 
-  Future<Response<ResponseBody>> _request(int received) =>
-      (_dio ?? Request.http11Dio).get<ResponseBody>(
-        url.http2https,
-        options: Options(
-          headers: {'range': 'bytes=$received-'},
-          responseType: ResponseType.stream,
-          validateStatus: (status) =>
-              status != null &&
-              (status == 416 || (status >= 200 && status < 300)),
-        ),
-        cancelToken: _cancelToken,
-      );
+  Future<Response<ResponseBody>> _request(int received) {
+    // The line was found to work with these.
+    final (userAgent, referer) = playerHeaders(false);
+    return (_dio ?? Request.http11Dio).get<ResponseBody>(
+      url,
+      options: Options(
+        headers: {
+          'user-agent': userAgent,
+          'referer': ?referer,
+          'range': 'bytes=$received-',
+        },
+        responseType: ResponseType.stream,
+        validateStatus: (status) =>
+            status != null &&
+            (status == 416 || (status >= 200 && status < 300)),
+      ),
+      cancelToken: _cancelToken,
+    );
+  }
 
   static int? _resourceSize(Response<ResponseBody> response) {
     final size = contentRangeSize(

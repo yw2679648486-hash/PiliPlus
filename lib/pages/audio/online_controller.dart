@@ -1,3 +1,5 @@
+import 'dart:async' show Timer, unawaited;
+
 import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:PiliPlus/grpc/audio.dart';
 import 'package:PiliPlus/grpc/bilibili/app/listener/v1.pb.dart'
@@ -11,6 +13,7 @@ import 'package:PiliPlus/grpc/bilibili/app/listener/v1.pb.dart'
         ResponseUrl;
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/pages/audio/base_controller.dart';
 import 'package:PiliPlus/pages/common/common_intro_controller.dart'
     show FavMixin;
@@ -20,6 +23,7 @@ import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/cdn/cdn_selector.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/context_ext.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
@@ -31,7 +35,6 @@ import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/share_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
-import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:fixnum/fixnum.dart' show Int64;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -83,7 +86,8 @@ class OnlineAudioController extends GetxController
     _queryPlayList(isInit: true);
 
     final String? audioUrl = args['audioUrl'];
-    final hasAudioUrl = audioUrl != null;
+    // Empty for videos without separate audio.
+    final hasAudioUrl = audioUrl != null && audioUrl.isNotEmpty;
     if (hasAudioUrl) {
       _querySponsorBlock();
       onOpenMedia(audioUrl, grpc: args['grpc'] ?? false);
@@ -170,15 +174,69 @@ class OnlineAudioController extends GetxController
     }
   }
 
-  Future<bool> _queryPlayUrl() async {
-    _querySponsorBlock();
+  /// Counts what was asked to be played, results for others are dropped.
+  int _playRequest = 0;
+  int _openedRequest = 0;
+  int _openFailures = 0;
+  Timer? _failureTimer;
+  CdnLine? _line;
+  String? _lastError;
+
+  static const _maxOpenFailures = 3;
+
+  @override
+  void onPlayerError(String error) {
+    // Without the signature.
+    _lastError = error.split('?').first;
+    // One failure is reported as several errors.
+    _failureTimer ??= Timer(const Duration(milliseconds: 500), () {
+      _failureTimer = null;
+      if (isClosed || _openedRequest != _playRequest || !hasFailedToOpen) {
+        return;
+      }
+      if (_openFailures >= _maxOpenFailures) {
+        SmartDialog.showToast('音频打开失败，请检查网络后重试');
+        return;
+      }
+      _openFailures++;
+      start = lastStart;
+      _queryPlayUrl(retry: true);
+    });
+  }
+
+  @override
+  String? get lineInfo {
+    final url = this.url;
+    if (url == null) return null;
+    final isAutomatic = _line?.url == url && _line?.key != 'chosen';
+    return [
+      '${CDNService.describe(url)}${isAutomatic ? '（自动选择）' : ''}',
+      if (_openFailures > 0) '打开失败 $_openFailures 次',
+      if (_lastError case final error?) '最近的错误：$error',
+    ].join('\n');
+  }
+
+  @override
+  void onClose() {
+    _failureTimer?.cancel();
+    super.onClose();
+  }
+
+  /// With [retry] another line is looked for.
+  Future<bool> _queryPlayUrl({bool retry = false}) async {
+    final request = ++_playRequest;
+    if (!retry) {
+      _openFailures = 0;
+      _querySponsorBlock();
+    }
     final res = await AudioGrpc.audioPlayUrl(
       itemType: itemType,
       oid: oid,
       subId: subId,
     );
+    if (isClosed || request != _playRequest) return false;
     if (res case Success(:final response)) {
-      _onPlay(response);
+      unawaited(_onPlay(response, request: request, retry: retry));
       return true;
     } else {
       res.toast();
@@ -186,7 +244,11 @@ class OnlineAudioController extends GetxController
     }
   }
 
-  void _onPlay(PlayURLResp data) {
+  Future<void> _onPlay(
+    PlayURLResp data, {
+    required int request,
+    required bool retry,
+  }) async {
     final PlayInfo? playInfo = data.playerInfo.values.firstOrNull;
     if (playInfo != null) {
       if (playInfo.hasPlayDash()) {
@@ -197,7 +259,7 @@ class OnlineAudioController extends GetxController
         }
         position.value = 0;
         final audio = audios.findTargetMedia((e) => e.id, cacheAudioQa);
-        onOpenMedia(VideoUtils.getCdnUrl(audio.playUrls));
+        await _open(audio.playUrls, audio.bandwidth, request, retry);
       } else if (playInfo.hasPlayUrl()) {
         final playUrl = playInfo.playUrl;
         final durls = playUrl.durl;
@@ -206,9 +268,29 @@ class OnlineAudioController extends GetxController
         }
         final durl = durls.first;
         position.value = 0;
-        onOpenMedia(VideoUtils.getCdnUrl(durl.playUrls));
+        await _open(durl.playUrls, null, request, retry);
       }
     }
+  }
+
+  Future<void> _open(
+    Iterable<String> urls,
+    int? bandwidth,
+    int request,
+    bool retry,
+  ) async {
+    final lines = await CdnSelector.instance.linesFor(
+      [urls],
+      neededBps: CdnSelector.neededBps(bandwidth, speed: speed),
+      grpc: true,
+      retry: retry,
+    );
+    if (isClosed || request != _playRequest) return;
+    _failureTimer?.cancel();
+    _failureTimer = null;
+    _openedRequest = request;
+    _line = lines.single;
+    await onOpenMedia(lines.single.url);
   }
 
   @override

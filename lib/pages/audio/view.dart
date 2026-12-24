@@ -818,6 +818,7 @@ class _AudioPageState extends State<AudioPage> {
                     HeaderControlState.showPlayerInfo(
                       context,
                       player: player,
+                      line: _controller.lineInfo,
                     );
                   },
                 ),

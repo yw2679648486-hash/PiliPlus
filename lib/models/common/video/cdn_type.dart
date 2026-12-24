@@ -37,14 +37,38 @@ enum CDNService {
   static String describe(String url) {
     final host = Uri.tryParse(url)?.host;
     if (host == null || host.isEmpty) return '未知';
-    if (host == '127.0.0.1') return 'akamai（Akamai海外，本机中转）';
+    if (host == '127.0.0.1') return 'Akamai海外（本机中转）';
     for (final line in values) {
-      if (line.host == host) return line.desc;
+      if (line.host == host) return line._label;
     }
-    return host.split('.').first;
+    final [name, ...domain] = host.split('.');
+    if (name.startsWith('upos-')) return 'B站镜像（$name）';
+    if (name.startsWith('proxy-')) return 'B站代理（$name）';
+    // The names of the servers near the user are random, but not these.
+    if (name.startsWith('cn-')) return 'B站就近节点（$name）';
+    final isAddress = domain.isEmpty || int.tryParse(domain.last) != null;
+    return 'B站就近节点（${isAddress ? host : domain.join('.')}）';
   }
 
-  static String shortNameOf(String url) => describe(url).split('（').first;
+  /// 'cosov（腾讯云海外）' -> '腾讯云海外 cosov'
+  String get _label {
+    if (this == akamai) return 'Akamai海外';
+    final match = RegExp('^(.+?)（(.+?)[，）]').firstMatch(desc);
+    return match == null ? desc : '${match[2]} ${match[1]}';
+  }
+
+  /// Like [describe], but without details.
+  static String labelOf(String url) => describe(url).split('（').first;
+
+  /// Identifies the line that [url] uses.
+  static String shortNameOf(String url) {
+    final host = Uri.tryParse(url)?.host;
+    if (host == '127.0.0.1') return 'akamai';
+    for (final line in values) {
+      if (line.host == host) return line.desc.split('（').first;
+    }
+    return host == null || host.isEmpty ? '未知' : host.split('.').first;
+  }
 }
 
 // from https://rec.danmuji.org/dev/cdn-info/

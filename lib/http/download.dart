@@ -1,13 +1,18 @@
+import 'dart:math' as math;
+
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/models_new/download/bili_download_media_file_info.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/cdn/cdn_selector.dart';
+import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:collection/collection.dart';
@@ -16,8 +21,31 @@ abstract final class DownloadHttp {
   static const String referer = "https://www.bilibili.com/";
   static const String userAgent = "Bilibili Freedoooooom/MarkII";
 
+  /// A download can use a faster line than playing would need.
+  static const _videoBps = 30e6;
+
+  static Future<String> _chooseUrl(
+    Iterable<String> urls, {
+    required double neededBps,
+    required bool retry,
+    bool isAudio = false,
+  }) async {
+    final isChosenByUser = VideoUtils.cdnService != CDNService.auto && !retry;
+    final lines = await CdnSelector.instance.linesFor(
+      [urls],
+      neededBps: neededBps,
+      isAudio: isAudio,
+      retry: retry,
+    );
+    final url = lines.single.url;
+    // The others work as they are, which may be without encryption.
+    return isChosenByUser ? url.http2https : url;
+  }
+
+  /// With [retry] the best line is used even if the user chose another one.
   static Future<BiliDownloadMediaInfo> getVideoUrl({
     required BiliDownloadEntryInfo entry,
+    bool retry = false,
     SourceInfo? source,
     PageInfo? pageData,
     EpInfo? ep,
@@ -59,7 +87,14 @@ abstract final class DownloadHttp {
           response.supportFormats!,
           Pref.preferCodecs,
         );
-        final videoUrl = VideoUtils.getCdnUrl(videoDash.playUrls);
+        final videoUrl = await _chooseUrl(
+          videoDash.playUrls,
+          neededBps: math.max(
+            _videoBps,
+            CdnSelector.neededBps(videoDash.bandWidth),
+          ),
+          retry: retry,
+        );
 
         entry
           ..typeTag = targetQuality.toString()
@@ -91,8 +126,10 @@ abstract final class DownloadHttp {
             audioList,
             preferAudioQa,
           );
-          final audioUrl = VideoUtils.getCdnUrl(
+          final audioUrl = await _chooseUrl(
             audioDash.playUrls,
+            neededBps: CdnSelector.neededBps(audioDash.bandWidth),
+            retry: retry,
             isAudio: true,
           );
           audioFileList = [
@@ -129,7 +166,11 @@ abstract final class DownloadHttp {
             md5: '',
             metaUrl: '',
             order: first.order ?? 0,
-            url: VideoUtils.getCdnUrl(first.playUrls),
+            url: await _chooseUrl(
+              first.playUrls,
+              neededBps: _videoBps,
+              retry: retry,
+            ),
           ),
         ];
         final FormatItem? formatItem = response.supportFormats

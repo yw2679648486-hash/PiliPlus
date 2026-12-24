@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/utils/cdn/cdn_selector.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _urls = [
@@ -30,7 +32,7 @@ void main() {
     relay = (_) => null;
     selector = CdnSelector(
       now: () => time,
-      relay: (url) async => relay(url),
+      relay: (url, {grpc = false}) async => relay(url),
       probe:
           (
             line, {
@@ -209,6 +211,104 @@ void main() {
         expect(choice.isOk, isFalse);
         expect(choice.line.url, isNotEmpty);
       }
+    });
+  });
+
+  group('downloads and others', () {
+    const nodes = [
+      'https://xy1x2xy.mcdn.bilivideo.cn:4483/upgcxcode/1/2/3/v.m4s?os=mcdn',
+      'http://b-baaa.edge.example.cn:8080/upgcxcode/1/2/3/v.m4s?os=x',
+    ];
+
+    setUp(() {
+      VideoUtils.cdnService = CDNService.auto;
+      VideoUtils.disableAudioCDN = false;
+    });
+
+    Future<List<String>> urlsFor(
+      List<Iterable<String>> parts, {
+      bool retry = false,
+      bool relay = true,
+    }) async => [
+      for (final line in await selector.linesFor(
+        parts,
+        neededBps: 8e6,
+        retry: retry,
+        relay: relay,
+      ))
+        line.url,
+    ];
+
+    test('use addresses near the user as they are', () async {
+      speeds = {'xy1x2xy': 50};
+      expect(await urlsFor([nodes]), [nodes[0]]);
+      speeds = {'b-baaa': 50};
+      expect(await urlsFor([nodes], retry: true), [nodes[1]]);
+    });
+
+    test('keep the choice of the user until it fails', () async {
+      VideoUtils.cdnService = CDNService.aliov;
+      speeds = {'08h': 50};
+      expect((await urlsFor([_urls])).single, contains('mirroraliov.'));
+      expect(asked, isEmpty);
+      expect(
+        (await urlsFor([_urls], retry: true)).single,
+        contains('mirror08h.'),
+      );
+    });
+
+    test('are not relayed for other devices', () async {
+      relay = (_) => 'http://127.0.0.1:1234/x';
+      speeds = {'akamai': 50};
+      expect(await urlsFor([_urls]), ['http://127.0.0.1:1234/x']);
+      expect(
+        await urlsFor([_urls], relay: false, retry: true),
+        [_urls[1]],
+      );
+    });
+
+    test('use the same line for all parts', () async {
+      speeds = {'08h': 50};
+      final parts = [
+        _urls,
+        [for (final url in _urls) url.replaceFirst('/3/', '/4/')],
+        [nodes[1]],
+      ];
+      final urls = await urlsFor(parts);
+      expect(urls.take(2), everyElement(contains('mirror08h.')));
+      expect(urls[0], contains('/3/'));
+      expect(urls[1], contains('/4/'));
+      // This one has no other line.
+      expect(urls.skip(2), [nodes[1]]);
+      expect(asked, hasLength(lessThan(5)));
+      expect(await urlsFor([]), isEmpty);
+    });
+
+    test('are named for the user', () async {
+      final lines = await selector.linesOf([...nodes, _urls[1]]);
+      expect(lines.map((e) => e.label), [
+        '腾讯云海外 cosov',
+        'B站就近节点',
+        'B站就近节点（2）',
+        '华为云 08h',
+        '华为云 08ct',
+      ]);
+      expect(
+        CdnProbe(line: lines[1], bps: 0, error: '超时').toString(),
+        'B站就近节点 失败(超时)',
+      );
+    });
+
+    test('of the app are told apart from those of the website', () async {
+      final app = await selector.linesOf(_urls, grpc: true);
+      final web = await selector.linesOf(_urls);
+      expect(app.every((e) => e.grpc), isTrue);
+      expect(
+        {for (final e in app) e.key}.intersection({
+          for (final e in web) e.key,
+        }),
+        isEmpty,
+      );
     });
   });
 

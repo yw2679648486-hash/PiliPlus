@@ -129,8 +129,35 @@ void main() {
   });
 
   test('names the line of a URL', () {
-    expect(CDNService.describe(cosov), CDNService.cosov.desc);
-    expect(CDNService.describe(mcdn), 'example');
-    expect(CDNService.describe(''), '未知');
+    for (final (url, description, label, name) in [
+      (cosov, '腾讯云海外 cosov', '腾讯云海外 cosov', 'cosov'),
+      (
+        cosov.replaceFirst('cosov', '08h'),
+        '华为云 08h',
+        '华为云 08h',
+        '08h',
+      ),
+      (akamai, 'Akamai海外', 'Akamai海外', 'akamai'),
+      ('http://127.0.0.1:1/x', 'Akamai海外（本机中转）', 'Akamai海外', 'akamai'),
+      (mcdn, 'B站就近节点（mcdn.bilivideo.cn）', 'B站就近节点', 'example'),
+      (
+        'https://b-baaa9.edge.example.cn/v',
+        'B站就近节点（edge.example.cn）',
+        'B站就近节点',
+        'b-baaa9',
+      ),
+      (
+        'https://cn-hk-eq-01-02.bilivideo.com/v',
+        'B站就近节点（cn-hk-eq-01-02）',
+        'B站就近节点',
+        'cn-hk-eq-01-02',
+      ),
+      ('https://1.2.3.4:480/v', 'B站就近节点（1.2.3.4）', 'B站就近节点', '1'),
+      ('', '未知', '未知', '未知'),
+    ]) {
+      expect(CDNService.describe(url), description);
+      expect(CDNService.labelOf(url), label);
+      expect(CDNService.shortNameOf(url), name);
+    }
   });
 }
