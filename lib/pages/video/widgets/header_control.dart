@@ -36,6 +36,7 @@ import 'package:PiliPlus/pages/video/widgets/time_battery_mixin.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService, ShutdownPanel;
 import 'package:PiliPlus/utils/accounts.dart';
@@ -43,6 +44,7 @@ import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
+import 'package:PiliPlus/utils/ios/cpu_usage.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
 import 'package:PiliPlus/utils/ios/frame_interpolation.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
@@ -686,7 +688,7 @@ class HeaderControlState extends State<HeaderControl>
     String? line,
   }) async {
     final controller = PlPlayerController.instance;
-    final (nowPlaying, frameProcessors, interpolation) = await (
+    final (nowPlaying, frameProcessors, interpolation, cpu) = await (
       IOSDeviceState.nowPlayingInfo(),
       IOSDeviceState.frameProcessorInfo(),
       controller == null || !Platform.isIOS
@@ -697,6 +699,7 @@ class HeaderControlState extends State<HeaderControl>
               final reason? => Future.value('已暂停：$reason'),
               _ => FrameInterpolation.status(player.handle),
             },
+      measureCpuUsage(),
     ).wait;
     if (!context.mounted) return;
     final hwdec = switch (player.getProperty('hwdec-current')) {
@@ -718,6 +721,10 @@ class HeaderControlState extends State<HeaderControl>
       if (Platform.isIOS)
         '温度：${IOSDeviceState.thermal.desc}，'
             '低电量模式：${IOSDeviceState.isLowPowerMode ? '开' : '关'}',
+      if (cpu != null) '处理器占用：${cpu.round()}%（单核为100%）',
+      if (Get.find<DownloadService>().curDownload.value case final entry?
+          when entry.status.isDownloading)
+        '正在缓存：${entry.showTitle}',
     ].join('\n');
     showDialog(
       context: context,
