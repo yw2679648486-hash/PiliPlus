@@ -188,9 +188,32 @@ Future<void> _away(String title, String Function() state) async {
   e2e('back, was away $left ${state()}');
 }
 
+int _errors = 0;
+
+/// The app has set its own handler by now.
+void _logErrors() {
+  final old = FlutterError.onError;
+  FlutterError.onError = (details) {
+    if (++_errors <= 12) {
+      final stack = details.stack
+          .toString()
+          .split('\n')
+          .where((e) => e.trim().isNotEmpty)
+          .take(45)
+          .join(' | ');
+      e2e(
+        'FLUTTER ERROR $_errors ${details.context} '
+        '${details.exceptionAsString().replaceAll('\n', ' ')} STACK $stack',
+      );
+    }
+    old?.call(details);
+  };
+}
+
 /// Joins live rooms again and again, to see whether the picture is ever missing.
 Future<void> _liveRooms() async {
   await _wait(4000);
+  _logErrors();
   await GStorage.setting.put(SettingBoxKey.audioNormalization, '2');
   await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
   final hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
