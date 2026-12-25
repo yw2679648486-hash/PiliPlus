@@ -12,6 +12,7 @@ import 'package:PiliPlus/main.dart' as app;
 import 'package:PiliPlus/pages/system_player/view.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/spare_player.dart';
 import 'package:PiliPlus/utils/ios/cpu_usage.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -39,7 +40,7 @@ void main() {
   };
   app.main();
   unawaited(
-    _run().catchError((Object e, StackTrace s) {
+    _liveRooms().catchError((Object e, StackTrace s) {
       e2e('CRASH $e $s'.replaceAll('\n', ' '));
       e2e('=== DONE');
     }),
@@ -188,6 +189,62 @@ Future<void> _away(String title, String Function() state) async {
   e2e('back, was away $left ${state()}');
 }
 
+/// Joins live rooms again and again, to see whether the picture is ever missing.
+Future<void> _liveRooms() async {
+  await _wait(4000);
+  await GStorage.setting.put(SettingBoxKey.audioNormalization, '2');
+  await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
+  final hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  final list = (hot as Success).response as List;
+  final live = await LiveHttp.liveFeedIndex(pn: 1);
+  final rooms = [
+    1819685091,
+    15006768,
+    ...?(live as Success).response.cardList
+        ?.map((e) => e.cardData?.smallCardV1?.roomid)
+        .whereType<int>()
+        .take(6),
+  ];
+  for (var i = 0; i < 24; i++) {
+    final room = rooms[(i ~/ 3) % rooms.length];
+    final kind = const ['new', 'reused', 'left a video'][i % 3];
+    if (i % 3 == 0) {
+      SparePlayer.instance.didHaveMemoryPressure();
+    } else if (i % 3 == 2) {
+      unawaited(
+        PageUtils.toVideoPage(bvid: list[i % 20].bvid, cid: list[i % 20].cid),
+      );
+      await _wait(1900);
+      Get.back();
+      await _wait(1200);
+    }
+    e2e('--- $i room $room $kind');
+    PageUtils.toLiveRoom(room);
+    Player? p;
+    for (var n = 0; n < 16; n++) {
+      await _wait(500);
+      p = PlPlayerController.instance?.videoPlayerController;
+      if (p != null && p.state.position.inMilliseconds > 800) break;
+    }
+    await _wait(1000);
+    p = PlPlayerController.instance?.videoPlayerController;
+    e2e(
+      '${p?.getProperty('vid') == 'no' ? 'NO PICTURE ' : ''}$_state '
+      'log=${p?.getProperty('log-file').split('/').last} '
+      'vo=${p?.getProperty('current-vo')} '
+      'configured=${p?.getProperty('vo-configured')} '
+      'video=${p?.getProperty('video-codec')} '
+      'format=${p?.getProperty('file-format')} '
+      'path=${p?.getProperty('path').split('?').first} '
+      'tracks=${p?.getProperty('track-list')}',
+    );
+    Get.back();
+    await _wait(1200);
+  }
+  e2e('=== DONE');
+}
+
+// ignore: unused_element
 Future<void> _run() async {
   await _wait(4000);
   await GStorage.setting.put(SettingBoxKey.audioNormalization, '2');

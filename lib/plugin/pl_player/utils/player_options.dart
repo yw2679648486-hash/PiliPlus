@@ -1,4 +1,4 @@
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, Platform;
 
 import 'package:PiliPlus/utils/storage_pref.dart';
 
@@ -9,5 +9,7 @@ Map<String, String> playerOptions({bool isAudioOnly = false}) => Platform.isIOS
         // mpv 0.42 verifies certificates by default, but this build has none
         // to compare with, so that nothing would play. Same as mpv 0.39.
         'tls-verify': 'no',
+        'log-file':
+            '${Directory.systemTemp.path}/mpv${DateTime.now().millisecondsSinceEpoch}.log',
       }
     : const {};

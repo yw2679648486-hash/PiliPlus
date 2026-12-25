@@ -105,6 +105,7 @@ jobs:
             fi
             grep -q '=== DONE\|no list' out/e2e.txt && break
           done
+          find $d -name 'mpv*.log' -exec cp {} out/ \;
           cat out/background.txt || true
           cut -c1-400 out/e2e.txt || tail -c 6000 out/log.txt
 
