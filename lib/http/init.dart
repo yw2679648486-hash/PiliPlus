@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:PiliPlus/http/api.dart';
+import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/retry_interceptor.dart';
@@ -20,6 +21,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:dio_http2_adapter/dio_http2_adapter.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, listEquals;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 class Request {
   static final gzip = ZLibDecoder(gzip: true);
@@ -124,12 +126,57 @@ class Request {
     _networkChangeDebounce?.cancel();
     _networkChangeDebounce = Timer(
       const Duration(milliseconds: 500),
-      _resetAdaptersForNetworkChange,
+      _resetAdapters,
     );
   }
 
   static void _watchConnectivity() {
     Connectivity().onConnectivityChanged.skip(1).listen(_onConnectivityChanged);
+  }
+
+  /// Connecting takes as long as most answers. Bilibili closes connections that
+  /// were idle for 60 s, using one at that moment would fail.
+  static const _idleTimeout = Duration(seconds: 55);
+
+  /// iOS closes the connections of an app that it suspended, which only becomes
+  /// known by using them.
+  static void _watchLifecycle() {
+    DateTime? pausedAt;
+    AppLifecycleListener(
+      onPause: () => pausedAt = DateTime.now(),
+      onResume: () {
+        final since = pausedAt;
+        pausedAt = null;
+        if (since == null ||
+            DateTime.now().difference(since) < const Duration(seconds: 10)) {
+          return;
+        }
+        _resetAdapters(force: false);
+        _preconnect();
+      },
+    );
+  }
+
+  /// The next request, likely for what the user taps, needn't wait for it.
+  static Future<void> _preconnect() async {
+    try {
+      final response = await dio.httpClientAdapter.fetch(
+        RequestOptions(
+          baseUrl: HttpString.apiBaseUrl,
+          path: '/x/report/click/now',
+          connectTimeout: dio.options.connectTimeout,
+          receiveTimeout: dio.options.receiveTimeout,
+          headers: {
+            ...dio.options.headers,
+            'user-agent': BrowserUa.pc,
+            'referer': HttpString.baseUrl,
+          },
+        ),
+        null,
+        null,
+      );
+      await response.stream.drain<void>();
+    } catch (_) {}
   }
 
   static (IOHttpClientAdapter, ConnectionManager?) _createPool() {
@@ -149,7 +196,7 @@ class Request {
     final http11Adapter = IOHttpClientAdapter(
       createHttpClient: () {
         final client = HttpClient()
-          ..idleTimeout = const Duration(seconds: 15)
+          ..idleTimeout = _idleTimeout
           ..autoUncompress = false; // Http2Adapter没有自动解压, 统一行为
         if (enableSystemProxy) {
           client.findProxy = (_) => 'PROXY $systemProxyHost:$systemProxyPort';
@@ -163,7 +210,7 @@ class Request {
 
     final connectionManager = _enableHttp2
         ? ConnectionManager(
-            idleTimeout: const Duration(seconds: 15),
+            idleTimeout: _idleTimeout,
             // 同时声明 http/1.1：只提供 http/1.1 的服务端（RFC 7301 严格实现）
             // 会抛 DioH2NotSupportedException 并落到 fallbackAdapter，
             // 否则 TLS 握手阶段就被 no_application_protocol 拒绝。
@@ -188,19 +235,19 @@ class Request {
   }
 
   @pragma('vm:notify-debugger-on-exception')
-  static void _resetAdaptersForNetworkChange() {
+  static void _resetAdapters({bool force = true}) {
     try {
       final (h11, connectionManager) = _createPool();
       if (connectionManager != null) {
         (dio.httpClientAdapter as Http2Adapter)
-          ..connectionManager.close(force: true)
+          ..connectionManager.close(force: force)
           ..connectionManager = connectionManager
-          ..fallbackAdapter.close(force: true)
+          ..fallbackAdapter.close(force: force)
           ..fallbackAdapter = h11;
         _http11Dio?.httpClientAdapter = h11;
       } else {
         dio
-          ..httpClientAdapter.close(force: true)
+          ..httpClientAdapter.close(force: force)
           ..httpClientAdapter = h11;
       }
     } catch (_) {}
@@ -259,7 +306,10 @@ class Request {
         return status != null && status >= 200 && status < 300;
       };
 
-    if (Platform.isIOS) _watchConnectivity();
+    if (Platform.isIOS) {
+      _watchConnectivity();
+      _watchLifecycle();
+    }
   }
 
   /*

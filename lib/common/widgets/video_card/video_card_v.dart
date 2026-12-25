@@ -8,6 +8,7 @@ import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/model_rec_video_item.dart';
 import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
+import 'package:PiliPlus/pages/video/play_url_prefetch.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
@@ -15,6 +16,7 @@ import 'package:PiliPlus/utils/extension/dimension_ext.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +31,16 @@ class VideoCardV extends StatelessWidget {
     required this.videoItem,
     this.onRemove,
   });
+
+  void _prefetch(_) {
+    if (videoItem case BaseRcmdVideoItemModel(
+      goto: 'av',
+      :final bvid?,
+      :final cid?,
+    )) {
+      PlayUrlPrefetch.instance.start(bvid, cid);
+    }
+  }
 
   Future<void> onPushDetail() async {
     switch (videoItem.goto) {
@@ -91,6 +103,7 @@ class VideoCardV extends StatelessWidget {
       children: [
         Card(
           child: InkWell(
+            onTapDown: _prefetch,
             onTap: onPushDetail,
             onLongPress: onLongPress,
             onSecondaryTap: PlatformUtils.isMobile ? null : onLongPress,
@@ -105,6 +118,8 @@ class VideoCardV extends StatelessWidget {
                       aspectRatio: Style.aspectRatio,
                       child: NetworkImgLayer.adaptive(
                         src: videoItem.cover,
+                        maxWidth: Pref.recommendCardWidth,
+                        aspectRatio: Style.aspectRatio,
                         borderRadius: const .vertical(top: .circular(12)),
                       ),
                     ),

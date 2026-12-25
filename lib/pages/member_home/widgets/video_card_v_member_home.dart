@@ -9,6 +9,7 @@ import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/dimension_ext.dart';
+import 'package:PiliPlus/utils/grid.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -97,6 +98,8 @@ class VideoCardVMemberHome extends StatelessWidget {
                   aspectRatio: Style.aspectRatio,
                   child: NetworkImgLayer.adaptive(
                     src: videoItem.cover,
+                    maxWidth: Grid.smallCardWidth,
+                    aspectRatio: Style.aspectRatio,
                     borderRadius: const .vertical(top: .circular(12)),
                   ),
                 ),

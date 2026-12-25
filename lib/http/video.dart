@@ -60,6 +60,7 @@ abstract final class VideoHttp {
     required int ps,
     required int freshIdx,
     bool desktop = false,
+    void Function(List items)? onItems,
   }) async {
     final Map<String, Object> params;
     if (desktop) {
@@ -91,19 +92,26 @@ abstract final class VideoHttp {
       queryParameters: await WbiSign.makSign(params),
     );
     if (res.data['code'] == 0) {
-      List<RcmdVideoItemModel> list = <RcmdVideoItemModel>[];
-      for (final i in res.data['data']['item']) {
-        //过滤掉live与ad，以及拉黑用户
-        if (_filterWebRcmd(i)) continue;
-        final videoItem = RcmdVideoItemModel.fromJson(i);
-        if (!RecommendFilter.filterWithExempt(videoItem)) {
-          list.add(videoItem);
-        }
-      }
+      final List items = res.data['data']['item'];
+      final list = parseWebRcmd(items);
+      onItems?.call(items);
       return Success(list);
     } else {
       return Error(res.data['message']);
     }
+  }
+
+  static List<RcmdVideoItemModel> parseWebRcmd(List items) {
+    final list = <RcmdVideoItemModel>[];
+    for (final i in items) {
+      //过滤掉live与ad，以及拉黑用户
+      if (_filterWebRcmd(i)) continue;
+      final videoItem = RcmdVideoItemModel.fromJson(i);
+      if (!RecommendFilter.filterWithExempt(videoItem)) {
+        list.add(videoItem);
+      }
+    }
+    return list;
   }
 
   static bool _filterWebRcmd(dynamic i) {
@@ -137,6 +145,7 @@ abstract final class VideoHttp {
   // 添加额外的loginState变量模拟未登录状态
   static Future<LoadingState<List<RcmdVideoItemAppModel>>> rcmdVideoListApp({
     required int freshIdx,
+    void Function(List items)? onItems,
   }) async {
     final params = {
       'build': 8430300,
@@ -187,19 +196,26 @@ abstract final class VideoHttp {
       ),
     );
     if (res.data['code'] == 0) {
-      final list = <RcmdVideoItemAppModel>[];
-      for (final i in res.data['data']['items']) {
-        // 屏蔽推广和拉黑用户
-        if (_filterAppRcmd(i)) continue;
-        final videoItem = RcmdVideoItemAppModel.fromJson(i);
-        if (!RecommendFilter.filterWithExempt(videoItem)) {
-          list.add(videoItem);
-        }
-      }
+      final List items = res.data['data']['items'];
+      final list = parseAppRcmd(items);
+      onItems?.call(items);
       return Success(list);
     } else {
       return Error(res.data['message']);
     }
+  }
+
+  static List<RcmdVideoItemAppModel> parseAppRcmd(List items) {
+    final list = <RcmdVideoItemAppModel>[];
+    for (final i in items) {
+      // 屏蔽推广和拉黑用户
+      if (_filterAppRcmd(i)) continue;
+      final videoItem = RcmdVideoItemAppModel.fromJson(i);
+      if (!RecommendFilter.filterWithExempt(videoItem)) {
+        list.add(videoItem);
+      }
+    }
+    return list;
   }
 
   static bool _filterHotAndRank(dynamic i) {

@@ -21,7 +21,8 @@ class NetworkImgLayer extends StatelessWidget {
     this.fit = .cover,
     this.alignment = .center,
     this.isCacheWidth = true,
-  });
+  }) : maxWidth = null,
+       aspectRatio = null;
 
   const NetworkImgLayer.adaptive({
     super.key,
@@ -34,6 +35,8 @@ class NetworkImgLayer extends StatelessWidget {
     this.fit = .cover,
     this.alignment = .center,
     this.isCacheWidth = true,
+    this.maxWidth,
+    this.aspectRatio,
   }) : width = null,
        height = null;
 
@@ -48,6 +51,12 @@ class NetworkImgLayer extends StatelessWidget {
   final BoxFit fit;
   final Alignment alignment;
   final bool isCacheWidth;
+
+  /// The largest width it may have, to load a smaller version of the image.
+  final double? maxWidth;
+
+  /// Of the widget.
+  final double? aspectRatio;
 
   static Color? reduceLuxColor = Pref.reduceLuxColor;
   static bool reduce = false;
@@ -76,10 +85,26 @@ class NetworkImgLayer extends StatelessWidget {
     required bool isEmote,
     required bool isAvatar,
   }) {
+    double? neededWidth, neededHeight;
+    if (!isEmote && fit == .cover) {
+      final ratio = MediaQuery.devicePixelRatioOf(context);
+      if (width != null) {
+        neededWidth = width! * ratio;
+        neededHeight = height! * ratio;
+      } else if (maxWidth != null) {
+        neededWidth = maxWidth! * ratio;
+        if (aspectRatio != null) neededHeight = neededWidth / aspectRatio!;
+      }
+    }
     return CachedNetworkImage(
       gaplessPlayback: true,
       isCacheWidth: isCacheWidth,
-      imageUrl: ImageUtils.thumbnailUrl(src, quality: quality),
+      imageUrl: ImageUtils.thumbnailUrl(
+        src,
+        quality: quality,
+        width: neededWidth,
+        height: neededHeight,
+      ),
       width: width,
       height: height,
       fit: fit,

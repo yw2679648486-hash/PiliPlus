@@ -10,6 +10,7 @@ import 'package:PiliPlus/models/common/stat_type.dart';
 import 'package:PiliPlus/models_new/member/coin_like_arc/item.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
+import 'package:PiliPlus/utils/grid.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:material_ui/material_ui.dart';
@@ -66,6 +67,8 @@ class MemberCoinLikeItem extends StatelessWidget {
                   aspectRatio: Style.aspectRatio,
                   child: NetworkImgLayer.adaptive(
                     src: item.cover,
+                    maxWidth: Grid.smallCardWidth,
+                    aspectRatio: Style.aspectRatio,
                     borderRadius: const .vertical(top: .circular(12)),
                   ),
                 ),

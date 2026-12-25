@@ -271,6 +271,7 @@ abstract final class LocalCacheKey {
       danmakuFilterRules = 'danmakuFilterRules',
       mixinKey = 'mixinKey',
       activeDownload = 'activeDownload',
+      rcmdList = 'rcmdList',
       timeStamp = 'timeStamp';
 }
 

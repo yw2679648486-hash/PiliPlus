@@ -186,7 +186,8 @@ abstract final class VideoUtils {
     return VideoDecodeFormatType.fromString(codecs.first);
   }
 
-  static int _findAvailableVideoQuality(
+  /// May be one that [videoList] lacks, if [acceptQuality] has it.
+  static int findTargetQuality(
     List<VideoItem> videoList,
     List<int>? acceptQuality,
     int preferQuality,
@@ -218,7 +219,7 @@ abstract final class VideoUtils {
   ) {
     assert(videoList.isNotEmpty);
 
-    final targetQuality = _findAvailableVideoQuality(
+    final targetQuality = findTargetQuality(
       videoList,
       acceptQuality,
       preferQuality,

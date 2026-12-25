@@ -7,6 +7,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/image_preview_type.dart';
+import 'package:PiliPlus/models/common/video/source_type.dart' as video;
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/models_new/pgc/pgc_info_model/episode.dart';
@@ -17,6 +18,7 @@ import 'package:PiliPlus/pages/common/publish/publish_route.dart';
 import 'package:PiliPlus/pages/contact/view.dart';
 import 'package:PiliPlus/pages/fav_panel/view.dart';
 import 'package:PiliPlus/pages/share/view.dart';
+import 'package:PiliPlus/pages/video/play_url_prefetch.dart';
 import 'package:PiliPlus/pages/video/widgets/video_bottom_sheet_layout.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
@@ -526,9 +528,16 @@ abstract final class PageUtils {
     int? rootRpId,
     int? secondRpId,
   }) {
+    bvid ??= IdUtils.av2bv(aid!);
+    if (videoType == .ugc &&
+        epId == null &&
+        seasonId == null &&
+        extraArguments?['sourceType'] != video.SourceType.file) {
+      PlayUrlPrefetch.instance.start(bvid, cid);
+    }
     final arguments = {
-      'aid': aid ?? IdUtils.bv2av(bvid!),
-      'bvid': bvid ?? IdUtils.av2bv(aid!),
+      'aid': aid ?? IdUtils.bv2av(bvid),
+      'bvid': bvid,
       'cid': cid,
       'seasonId': ?seasonId,
       'epId': ?epId,
