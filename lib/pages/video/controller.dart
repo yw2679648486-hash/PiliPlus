@@ -956,6 +956,11 @@ class VideoDetailController extends GetxController
   /// it can't.
   SystemPlayerSource? get systemPlayerSource {
     if (isFileSource || data.dash == null || videoUrl == null) return null;
+    // Unlike mpv, it has no decoder of its own.
+    if (!IOSDeviceState.supportsAV1 &&
+        firstVideo.codecs?.startsWith('av01') == true) {
+      return null;
+    }
     DashTrack? track(BaseItem item, String? url, {bool isAudio = false}) {
       final ranges = DashTrack.parseRanges(item.segmentBase);
       final codecs = item.codecs;
@@ -988,7 +993,7 @@ class VideoDetailController extends GetxController
   Future<void> openSystemPlayer(BuildContext context, String title) async {
     final source = systemPlayerSource;
     if (source == null) {
-      SmartDialog.showToast('系统播放器放不了这个视频');
+      SmartDialog.showToast('系统播放器放不了这个视频，可以换一种解码格式再试');
       return;
     }
     final cid = this.cid.value;
