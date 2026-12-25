@@ -189,10 +189,10 @@ Future<void> _away(String title, String Function() state) async {
 }
 
 Future<void> _run() async {
+  await _wait(4000);
   await GStorage.setting.put(SettingBoxKey.audioNormalization, '2');
   await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
   await GStorage.setting.put(SettingBoxKey.continuePlayInBackground, true);
-  await _wait(4000);
   final result = await VideoHttp.hotVideoList(pn: 1, ps: 20);
   if (result is! Success<List>) return e2e('no list: $result');
   final list = (result as Success).response as List;
