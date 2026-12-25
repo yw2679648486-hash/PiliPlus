@@ -23,6 +23,49 @@ index 09f3ef0..c06169b 100644
 +#endif
      .priv_size      = sizeof(struct priv),
  };
+diff --git a/audio/out/ao_coreaudio_chmap.c b/audio/out/ao_coreaudio_chmap.c
+index d0dd1a9..cf0b5ac 100644
+--- a/audio/out/ao_coreaudio_chmap.c
++++ b/audio/out/ao_coreaudio_chmap.c
+@@ -339,7 +339,7 @@ AudioChannelLayout *ca_get_acl(struct ao *ao, size_t *out_layout_size)
+     return layout;
+ }
+ 
+-
++#if !TARGET_OS_IPHONE
+ #define CHMAP(n, ...) &(struct mp_chmap) MP_CONCAT(MP_CHMAP, n) (__VA_ARGS__)
+ 
+ // Replace each channel in a with b (a->num == b->num)
+@@ -538,4 +538,5 @@ void ca_get_active_chmap(struct ao *ao, AudioDeviceID device, int channel_count,
+     MP_WARN(ao, "mismatching channels - falling back to %s\n",
+             mp_chmap_to_str(out_map));
+ }
++#endif // !TARGET_OS_IPHONE
+ #endif
+diff --git a/audio/out/ao_coreaudio_chmap.h b/audio/out/ao_coreaudio_chmap.h
+index d8bdc59..aa82a8c 100644
+--- a/audio/out/ao_coreaudio_chmap.h
++++ b/audio/out/ao_coreaudio_chmap.h
+@@ -20,6 +20,7 @@
+ 
+ #include "config.h"
+ #include <AudioToolbox/AudioToolbox.h>
++#include <TargetConditionals.h>
+ 
+ struct mp_chmap;
+ 
+@@ -30,9 +31,11 @@ AudioChannelLabel mp_speaker_id_to_ca_label(int speaker_id);
+ AudioChannelLayout *ca_find_standard_layout(void *talloc_ctx, AudioChannelLayout *l);
+ AudioChannelLayout *ca_get_acl(struct ao *ao, size_t *out_layout_size);
+ void ca_log_layout(struct ao *ao, int l, AudioChannelLayout *layout);
++#if !TARGET_OS_IPHONE
+ bool ca_init_chmap(struct ao *ao, AudioDeviceID device);
+ void ca_get_active_chmap(struct ao *ao, AudioDeviceID device, int channel_count,
+                          struct mp_chmap *out_map);
+ #endif
++#endif
+ 
+ #endif
 diff --git a/audio/out/ao_coreaudio_utils.c b/audio/out/ao_coreaudio_utils.c
 index 8ff76a8..b77ea1e 100644
 --- a/audio/out/ao_coreaudio_utils.c

@@ -308,8 +308,9 @@ fetch harfbuzz $GITHUB/harfbuzz/harfbuzz "$HARFBUZZ" &
 fetch libass $GITHUB/libass/libass "$LIBASS" &
 fetch dav1d $GITHUB/videolan/dav1d "$DAV1D" &
 fetch mbedtls $GITHUB/Mbed-TLS/mbedtls "$MBEDTLS" framework &
+# It needs the headers of Vulkan even without Vulkan.
 fetch libplacebo $GITHUB/haasn/libplacebo "$LIBPLACEBO" \
-  3rdparty/jinja 3rdparty/markupsafe 3rdparty/fast_float &
+  3rdparty/jinja 3rdparty/markupsafe 3rdparty/fast_float 3rdparty/Vulkan-Headers &
 fetch ffmpeg $GITHUB/FFmpeg/FFmpeg "$FFMPEG" &
 fetch mpv $GITHUB/mpv-player/mpv "$MPV" &
 wait
