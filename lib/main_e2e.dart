@@ -205,23 +205,30 @@ Future<void> _liveRooms() async {
         .whereType<int>()
         .take(6),
   ];
-  for (var i = 0; i < 24; i++) {
+  for (var i = 0; i < 20; i++) {
     final room = rooms[(i ~/ 3) % rooms.length];
-    final kind = const ['new', 'reused', 'left a video'][i % 3];
-    if (i % 3 == 0) {
-      SparePlayer.instance.didHaveMemoryPressure();
-    } else if (i % 3 == 2) {
-      unawaited(
-        PageUtils.toVideoPage(bvid: list[i % 20].bvid, cid: list[i % 20].cid),
-      );
-      await _wait(1900);
+    // On top of a video page, like the one time the picture was missing: another
+    // video has just been closed there, which makes it load again.
+    final ms = const [200, 600, 1200, 2000][i % 4];
+    final kind = i.isEven ? 'above two pages, $ms ms' : 'above a page, $ms ms';
+    if (i % 5 == 0) SparePlayer.instance.didHaveMemoryPressure();
+    unawaited(
+      PageUtils.toVideoPage(bvid: list[i % 20].bvid, cid: list[i % 20].cid),
+    );
+    if (i.isEven) {
+      await _wait(3000);
+      final top = list[(i + 1) % 20];
+      unawaited(PageUtils.toVideoPage(bvid: top.bvid, cid: top.cid));
+      await _wait(4000);
       Get.back();
-      await _wait(1200);
     }
+    await _wait(ms);
+    e2e('below $_state');
     e2e('--- $i room $room $kind');
     PageUtils.toLiveRoom(room);
     Player? p;
-    for (var n = 0; n < 16; n++) {
+    await _wait(1500);
+    for (var n = 0; n < 14; n++) {
       await _wait(500);
       p = PlPlayerController.instance?.videoPlayerController;
       if (p != null && p.state.position.inMilliseconds > 800) break;
@@ -238,6 +245,9 @@ Future<void> _liveRooms() async {
       'path=${p?.getProperty('path').split('?').first} '
       'tracks=${p?.getProperty('track-list')}',
     );
+    Get.back();
+    await _wait(1500);
+    e2e('below again $_state');
     Get.back();
     await _wait(1200);
   }
