@@ -31,6 +31,7 @@ import 'package:PiliPlus/common/widgets/scroll_physics.dart'
 import 'package:PiliPlus/main.dart' show tmpPadding;
 import 'package:PiliPlus/models/common/image_preview_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/player_options.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/simple_video_texture.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
@@ -117,7 +118,9 @@ class _GalleryViewerState extends State<GalleryViewer>
 
   Future<void> _initPlayer() async {
     assert(_player == null);
-    final player = await Player.create();
+    final player = await Player.create(
+      configuration: PlayerConfiguration(options: playerOptions()),
+    );
     _videoController = await VideoController.create(player);
     if (!mounted) {
       player.dispose();

@@ -5,6 +5,7 @@ import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/player_options.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService;
@@ -226,6 +227,7 @@ mixin BaseAudioController<T>
               ? (desktopVolume.value * 100).toString()
               : Pref.playerVolume.toString(),
           ...Pref.initBuffer(),
+          ...playerOptions(isAudioOnly: true),
         },
       ),
     );

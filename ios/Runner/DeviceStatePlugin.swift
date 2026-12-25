@@ -1,3 +1,4 @@
+import CoreMedia
 import Flutter
 import UIKit
 import VideoToolbox
@@ -34,12 +35,21 @@ final class DeviceStatePlugin: NSObject, FlutterPlugin {
         object: nil
       )
     }
+    // Posted by the player, see `FrameInterpolator.didFail`.
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(interpolationDidFail),
+      name: Notification.Name("MediaKitVideoFrameInterpolationDidFail"),
+      object: nil
+    )
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "get":
       result(Self.state)
+    case "capabilities":
+      result(Self.capabilities)
     case "signedBundleId":
       result(Self.signedBundleId)
     case "frameProcessors":
@@ -53,6 +63,34 @@ final class DeviceStatePlugin: NSObject, FlutterPlugin {
     DispatchQueue.main.async { [weak self] in
       self?.channel.invokeMethod("onChanged", arguments: Self.state)
     }
+  }
+
+  @objc private func interpolationDidFail(_ notification: Notification) {
+    channel.invokeMethod(
+      "onInterpolationFailed", arguments: notification.userInfo)
+  }
+
+  /// What this device can do beyond what every supported one can.
+  private static var capabilities: [String: Any] {
+    return [
+      "av1": VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1),
+      "interpolates1080p": interpolates1080p,
+    ]
+  }
+
+  /// iOS 27 interpolates frames of up to 1080p, iOS 26 of up to 720p.
+  private static var interpolates1080p: Bool {
+    #if compiler(>=6.2) && !targetEnvironment(simulator)
+      // There is a query for the largest size, but it isn't in the SDK of
+      // Xcode 26. Whether there is a configuration for the size tells the same.
+      if #available(iOS 27.0, *) {
+        return VTLowLatencyFrameInterpolationConfiguration.isSupported
+          && VTLowLatencyFrameInterpolationConfiguration(
+            frameWidth: 1920, frameHeight: 1080, numberOfInterpolatedFrames: 1)
+            != nil
+      }
+    #endif
+    return false
   }
 
   /// The bundle identifier the app was signed for, without the team prefix.

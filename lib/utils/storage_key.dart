@@ -14,6 +14,7 @@ abstract final class SettingBoxKey {
       defaultPicQa = 'defaultPicQa',
       enableHA = 'enableHA',
       audioOutput = 'audioOutput',
+      iosAudioOutput = 'iosAudioOutput',
       bufferSize = 'bufferSize',
       bufferSec = 'bufferSec',
       liveBufferSize = 'liveBufferSize',

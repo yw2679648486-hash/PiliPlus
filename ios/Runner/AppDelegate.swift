@@ -36,5 +36,8 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SystemDownloadPlugin") {
       SystemDownloadPlugin.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SystemPlayerPlugin") {
+      SystemPlayerPlugin.register(with: registrar)
+    }
   }
 }

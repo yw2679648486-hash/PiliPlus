@@ -34,6 +34,27 @@ jobs:
           fi
           xcodebuild -version
 
+      # libmpv for iOS, only built again if something in the folder changes.
+      - name: Restore libmpv
+        id: mpv
+        uses: actions/cache/restore@v6
+        with:
+          path: mpv-iphoneos.tar.gz
+          key: mpv-iphoneos-${{ hashFiles('lib/scripts/mpv_ios/**') }}
+
+      - name: Build libmpv
+        if: steps.mpv.outputs.cache-hit != 'true'
+        run: |
+          brew install --quiet meson ninja pkgconf
+          bash lib/scripts/mpv_ios/build.sh iphoneos mpv-iphoneos.tar.gz
+
+      - name: Save libmpv
+        if: steps.mpv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: mpv-iphoneos.tar.gz
+          key: ${{ steps.mpv.outputs.cache-primary-key }}
+
       - name: Setup flutter
         uses: subosito/flutter-action@v2
         with:
@@ -47,6 +68,9 @@ jobs:
       - name: Apply Patch
         shell: pwsh
         run: lib/scripts/patch.ps1 iOS
+
+      - name: Use libmpv
+        run: bash lib/scripts/mpv_ios/install.sh mpv-iphoneos.tar.gz
 
       - name: Build iOS
         run: |

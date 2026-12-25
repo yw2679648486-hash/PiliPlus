@@ -13,6 +13,23 @@ void main() {
     expect(isUseful(fps: 0), isTrue);
   });
 
+  test('goes on with 720p if 1080p is too much', () {
+    bool fail(int width, int height) =>
+        FrameInterpolation.onFailed(width: width, height: height);
+    addTearDown(() => FrameInterpolation.supports1080p = false);
+
+    expect(FrameInterpolation.maxPixels, 1280 * 720);
+    expect(fail(1280, 720), isFalse);
+    FrameInterpolation.supports1080p = true;
+    expect(FrameInterpolation.maxPixels, 1920 * 1080);
+    // Less won't help here.
+    expect(fail(1280, 720), isFalse);
+    expect(FrameInterpolation.maxPixels, 1920 * 1080);
+    expect(fail(1920, 1080), isTrue);
+    expect(FrameInterpolation.maxPixels, 1280 * 720);
+    expect(fail(1920, 1080), isFalse);
+  });
+
   test('describes the state', () {
     String describe(String state, [String? reason]) =>
         FrameInterpolation.describe({

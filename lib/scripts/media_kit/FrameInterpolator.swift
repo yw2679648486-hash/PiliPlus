@@ -29,6 +29,10 @@ final class FrameInterpolator: NSObject {
   typealias SessionFactory = (_ width: Int, _ height: Int) throws ->
     InterpolationSession
 
+  /// Posted on the main thread when it stops for the current size, with
+  /// `reason`, `width` and `height`.
+  static let didFail = Notification.Name("MediaKitVideoFrameInterpolationDidFail")
+
   /// The time given to computing a frame.
   static let budget = 0.028
   static let periods = (1.0 / 45)...(1.0 / 18)
@@ -267,7 +271,7 @@ final class FrameInterpolator: NSObject {
         }
         switch result {
         case .success(let session): self.state = .ready(session)
-        case .failure(let error): self.state = .failed("\(error)")
+        case .failure(let error): self.fail("\(error)")
         }
       }
     }
@@ -288,7 +292,18 @@ final class FrameInterpolator: NSObject {
     attempts += 1
     if isInBackground { attempts = 0 }
     if attempts >= FrameInterpolator.maxAttempts {
-      state = .failed("error")
+      fail("error")
+    }
+  }
+
+  private func fail(_ reason: String) {
+    state = .failed(reason)
+    let info: [String: Any] = [
+      "reason": reason, "width": size.width, "height": size.height,
+    ]
+    DispatchQueue.main.async {
+      NotificationCenter.default.post(
+        name: FrameInterpolator.didFail, object: nil, userInfo: info)
     }
   }
 
@@ -301,7 +316,7 @@ final class FrameInterpolator: NSObject {
     guard pairs >= FrameInterpolator.window else { return }
     if missed * 5 > pairs * 2 {
       endSession()
-      state = .failed("slow")
+      fail("slow")
     }
     pairs = 0
     missed = 0

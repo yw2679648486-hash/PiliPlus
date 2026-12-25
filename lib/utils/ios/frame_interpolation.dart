@@ -6,8 +6,26 @@ import 'package:flutter/services.dart' show MethodChannel;
 abstract final class FrameInterpolation {
   static const _channel = MethodChannel('com.alexmercerind/media_kit_video');
 
+  static const _maxPixels1080 = 1920 * 1080;
+  static const _maxPixels720 = 1280 * 720;
+
   /// What the system can interpolate, and the phone in time.
-  static const maxPixels = 1280 * 720;
+  static int get maxPixels => _maxPixels;
+  static int _maxPixels = _maxPixels720;
+
+  /// Whether the system does so for 1080p, iOS 26 only does for 720p.
+  static set supports1080p(bool value) =>
+      _maxPixels = value ? _maxPixels1080 : _maxPixels720;
+
+  /// It stopped at [width]x[height]. Returns whether to go on with less, which
+  /// is kept until the app is started again: the phone won't become faster.
+  static bool onFailed({required int width, required int height}) {
+    if (_maxPixels == _maxPixels720 || width * height <= _maxPixels720) {
+      return false;
+    }
+    _maxPixels = _maxPixels720;
+    return true;
+  }
 
   /// Whether to interpolate a video of [fps] frames per second, played at
   /// [speed]. Unknown is worth a try, the native side measures it.

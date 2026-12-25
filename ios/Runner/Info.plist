@@ -127,6 +127,15 @@
 				</array>
 			</dict>
 		</array>
+		<key>NSAppTransportSecurity</key>
+		<dict>
+			<!-- The system player gets its playlists from the app itself. -->
+			<key>NSAllowsLocalNetworking</key>
+			<true/>
+			<!-- Some servers of videos have no encryption. -->
+			<key>NSAllowsArbitraryLoadsForMedia</key>
+			<true/>
+		</dict>
 		<key>UIBackgroundModes</key>
 		<array>
 			<string>audio</string>
