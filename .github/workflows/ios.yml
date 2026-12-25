@@ -101,7 +101,7 @@ jobs:
               left=$n; echo "$(date +%T) leaving" >> out/background.txt; xcrun simctl launch $id com.apple.Preferences; sleep 20
               echo "$(date +%T) returning" >> out/background.txt; xcrun simctl launch $id $b; sleep 3
               xcrun simctl io $id screenshot --type=jpeg out/back$n.jpg >/dev/null 2>&1
-            elif [ $((i % 60)) = 0 ]; then
+            elif [ $((i % 25)) = 0 ]; then
               xcrun simctl io $id screenshot --type=jpeg out/$(printf %03d $i).jpg >/dev/null 2>&1
             fi
             grep -qs '=== DONE\|no list' out/e2e.txt && break
