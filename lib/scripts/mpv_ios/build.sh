@@ -181,7 +181,7 @@ build_ffmpeg() {
     options+=("--enable-demuxer=$item")
   done
   for item in \
-    async cache concat crypto data ffrtmphttp file hls http httpproxy https \
+    async cache concat crypto data ffrtmphttp file http httpproxy https \
     pipe rtmp rtmps rtmpt subfile tcp tls udp; do
     options+=("--enable-protocol=$item")
   done
