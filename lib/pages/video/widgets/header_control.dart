@@ -398,8 +398,8 @@ class HeaderControlState extends State<HeaderControl>
                       dense: true,
                       secondary: const Icon(Icons.slow_motion_video, size: 20),
                       title: const Text('系统插帧', style: titleStyle),
-                      subtitle: const Text(
-                        '24/30 帧补到 48/60 帧，画面最高 720P，更耗电',
+                      subtitle: Text(
+                        '24/30 帧补到 48/60 帧，画面最高 ${FrameInterpolation.maxPixels > 1280 * 720 ? '1080P' : '720P'}，更耗电',
                         style: subTitleStyle,
                       ),
                       value: plPlayerController.frameInterpolation.value,
@@ -649,6 +649,23 @@ class HeaderControlState extends State<HeaderControl>
                     },
                     leading: const Icon(Icons.download_outlined, size: 20),
                     title: const Text('保存字幕', style: titleStyle),
+                  ),
+                if (Platform.isIOS && !videoDetailCtr.isFileSource)
+                  ListTile(
+                    dense: true,
+                    title: const Text('系统播放器（试验）', style: titleStyle),
+                    subtitle: const Text(
+                      '用苹果自带的播放器继续看这个视频，用来比较发热和耗电',
+                      style: subTitleStyle,
+                    ),
+                    leading: const Icon(Icons.play_circle_outline, size: 20),
+                    onTap: () {
+                      Get.back();
+                      videoDetailCtr.openSystemPlayer(
+                        this.context,
+                        introController.videoDetail.value.title ?? '',
+                      );
+                    },
                   ),
                 if (plPlayerController.videoPlayerController case final player?)
                   ListTile(

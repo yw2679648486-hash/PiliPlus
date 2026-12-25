@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:ui' show AppLifecycleState, Rect;
 
+import 'package:PiliPlus/plugin/pl_player/utils/player_options.dart';
 import 'package:PiliPlus/utils/ios/frame_interpolation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart'
@@ -180,6 +181,7 @@ class SparePlayer with WidgetsBindingObserver {
       configuration: PlayerConfiguration(
         logLevel: kDebugMode ? .warn : .error,
         options: {
+          ...playerOptions(),
           'video-sync': config.videoSync,
           'ao': ?config.audioOutput,
           if (config.autosync != '0') 'autosync': config.autosync,

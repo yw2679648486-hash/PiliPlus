@@ -40,6 +40,7 @@ import 'package:PiliPlus/pages/audio/view.dart';
 import 'package:PiliPlus/pages/common/publish/publish_route.dart';
 import 'package:PiliPlus/pages/search/widgets/search_text.dart';
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
+import 'package:PiliPlus/pages/system_player/view.dart';
 import 'package:PiliPlus/pages/video/download_panel/view.dart';
 import 'package:PiliPlus/pages/video/introduction/local/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
@@ -53,6 +54,8 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/system_player/hls.dart';
+import 'package:PiliPlus/plugin/system_player/hls_server.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/cdn/cdn_selector.dart';
@@ -947,6 +950,65 @@ class VideoDetailController extends GetxController
       (i) => i.id == currentAudioQa!.code,
       orElse: () => audios.first,
     );
+  }
+
+  /// What the player of the system needs to play the current video, `null` if
+  /// it can't.
+  SystemPlayerSource? get systemPlayerSource {
+    if (isFileSource || data.dash == null || videoUrl == null) return null;
+    DashTrack? track(BaseItem item, String? url, {bool isAudio = false}) {
+      final ranges = DashTrack.parseRanges(item.segmentBase);
+      final codecs = item.codecs;
+      if (ranges == null || codecs == null) return null;
+      // It only asks for parts of the file, so that no relay is needed.
+      if (url == null || !url.startsWith('http') || RangeRelay.isRelayed(url)) {
+        url = VideoUtils.getCdnUrl(item.playUrls, isAudio: isAudio);
+      }
+      return DashTrack(
+        url: url,
+        codecs: codecs,
+        bandwidth: item.bandWidth ?? 0,
+        initEnd: ranges.initEnd,
+        indexEnd: ranges.indexEnd,
+        width: item.width,
+        height: item.height,
+        frameRate: parseFrameRate(item.frameRate),
+      );
+    }
+
+    final video = track(firstVideo, videoUrl);
+    if (video == null) return null;
+    final sound = _currentAudio;
+    final audio = sound == null ? null : track(sound, audioUrl, isAudio: true);
+    if (sound != null && audio == null) return null;
+    return (video: video, audio: audio);
+  }
+
+  /// Goes on with the player of the system until the user returns.
+  Future<void> openSystemPlayer(BuildContext context, String title) async {
+    final source = systemPlayerSource;
+    if (source == null) {
+      SmartDialog.showToast('系统播放器放不了这个视频');
+      return;
+    }
+    final cid = this.cid.value;
+    final position = plPlayerController.position.value;
+    await plPlayerController.pause(isInterrupt: true);
+    if (!context.mounted) return;
+    final result = await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<Duration>(
+        builder: (_) => SystemPlayerPage(
+          title: title,
+          cid: cid,
+          source: source,
+          position: Duration(seconds: position),
+          playerController: plPlayerController,
+        ),
+      ),
+    );
+    if (isClosed || result == null || cid != this.cid.value) return;
+    await plPlayerController.seekTo(result);
+    await plPlayerController.play();
   }
 
   /// 当前线路，用于显示

@@ -57,11 +57,12 @@ enum AudioNormalization {
 }
 
 mixin AudioNormalizationMixin {
-  static bool get isEnabled =>
-      Platform.isAndroid && Pref.audioNormalization != '0';
+  /// 自带的 libmpv 编入了所需的滤镜
+  static final isSupported = Platform.isAndroid || Platform.isIOS;
+  static bool get isEnabled => isSupported && Pref.audioNormalization != '0';
   late final _audioNormalization = Pref.audioNormalization;
   late final enableAudioNormalization =
-      Platform.isAndroid && _audioNormalization != '0';
+      isSupported && _audioNormalization != '0';
   late final _param = AudioNormalization.getParamFromConfig(
     _audioNormalization,
   );
@@ -97,6 +98,7 @@ mixin AudioNormalizationMixin {
   /// 只用 alimiter 是因为 Android 版 media_kit 自带的 libmpv 只编进了
   /// alimiter / aresample / equalizer / dynaudnorm / loudnorm 几个音频滤镜，
   /// 没有 libavfilter 的 volume 滤镜，用它会导致整条音频链初始化失败（静音）。
+  /// iOS 的由 lib/scripts/mpv_ios 编译，同样编入了这几个。
   ///
   /// mpv 的 af 链作用在 lavfi-complex（音频归一化）之后、实际输出之前
   /// （见 mpv 手册 --lavfi-complex 一节），两层互不冲突。
@@ -126,11 +128,8 @@ mixin AudioNormalizationMixin {
   /// [volume] > 1.0 时返回防削波的增益滤镜串，否则返回 null。
   ///
   /// level=0 关闭 alimiter 的自动电平（不做归一化），limit=1 即 0dBFS。
-  ///
-  /// iOS 自带的 libmpv 没有编入 alimiter，套上滤镜增益不会生效，只能用 mpv
-  /// 自身的音量放大，音量过高时可能破音。
   static String? _boostAf(double volume) {
-    if (volume <= 1.0 || Platform.isIOS) return null;
+    if (volume <= 1.0) return null;
     // mpv 的音量是三次方曲线：gain = v^3
     final db = (60 * math.log(volume) / math.ln10 * 2).round() / 2;
     final gain = math.pow(10, db / 20).toDouble();

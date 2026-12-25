@@ -1,6 +1,7 @@
 import 'dart:async' show StreamController;
 import 'dart:io' show Platform;
 
+import 'package:PiliPlus/utils/ios/frame_interpolation.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:canvas_danmaku/canvas_danmaku.dart' show LimitedTicker;
 import 'package:flutter/foundation.dart'
@@ -38,20 +39,43 @@ abstract final class IOSDeviceState {
 
   static final _changes = StreamController<void>.broadcast();
 
-  /// Emits when [shouldSavePower] may have changed.
+  /// Emits when [shouldSavePower] or [FrameInterpolation.maxPixels] may have
+  /// changed.
   static Stream<void> get changes => _changes.stream;
 
   static ThermalState thermal = ThermalState.nominal;
   static bool isLowPowerMode = false;
 
+  /// Whether videos with AV1 are decoded by the hardware.
+  static bool supportsAV1 = false;
+
   static Future<void> init() async {
     if (!Platform.isIOS) return;
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'onChanged') update(call.arguments as Map);
+      switch (call.method) {
+        case 'onChanged':
+          update(call.arguments as Map);
+        case 'onInterpolationFailed':
+          final args = call.arguments as Map;
+          if (FrameInterpolation.onFailed(
+            width: args['width'] as int,
+            height: args['height'] as int,
+          )) {
+            _changes.add(null);
+          }
+      }
     });
     try {
-      final state = await _channel.invokeMethod<Map>('get');
+      final (state, capabilities) = await (
+        _channel.invokeMethod<Map>('get'),
+        _channel.invokeMethod<Map>('capabilities'),
+      ).wait;
       if (state != null) update(state);
+      if (capabilities != null) {
+        supportsAV1 = capabilities['av1'] == true;
+        FrameInterpolation.supports1080p =
+            capabilities['interpolates1080p'] == true;
+      }
     } catch (e) {
       if (kDebugMode) debugPrint('IOSDeviceState init: $e');
     }

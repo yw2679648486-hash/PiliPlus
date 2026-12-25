@@ -1020,7 +1020,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     hwdec: hwdec,
     videoSync: Pref.videoSync,
     autosync: Pref.autosync,
-    audioOutput: Platform.isAndroid ? Pref.audioOutput : null,
+    audioOutput: Platform.isAndroid
+        ? Pref.audioOutput
+        : Platform.isIOS
+        ? Pref.iosAudioOutput.ao(isAudioOnly: false)
+        : null,
   );
 
   /// To be called when a player will be needed soon.

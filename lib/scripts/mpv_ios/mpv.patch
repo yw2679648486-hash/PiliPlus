@@ -1,0 +1,123 @@
+diff --git a/audio/out/ao_avfoundation.m b/audio/out/ao_avfoundation.m
+index 09f3ef0..c06169b 100644
+--- a/audio/out/ao_avfoundation.m
++++ b/audio/out/ao_avfoundation.m
+@@ -249,9 +249,11 @@ static int init(struct ao *ao)
+         goto error;
+     }
+ 
++#if !TARGET_OS_IPHONE
+     if (ao->device && ao->device[0]) {
+         [p->renderer setAudioOutputDeviceUniqueID:(NSString*)cfstr_from_cstr(ao->device)];
+     }
++#endif
+ 
+     [p->synchronizer addRenderer:p->renderer];
+ #if HAVE_MACOS_11_3_FEATURES
+@@ -362,6 +364,8 @@ const struct ao_driver audio_out_avfoundation = {
+     .reset          = stop,
+     .start          = start,
+     .set_pause      = set_pause,
++#if !TARGET_OS_IPHONE
+     .list_devs      = ca_get_device_list,
++#endif
+     .priv_size      = sizeof(struct priv),
+ };
+diff --git a/audio/out/ao_coreaudio_utils.c b/audio/out/ao_coreaudio_utils.c
+index 8ff76a8..b77ea1e 100644
+--- a/audio/out/ao_coreaudio_utils.c
++++ b/audio/out/ao_coreaudio_utils.c
+@@ -28,14 +28,14 @@
+ #include "audio/format.h"
+ #include "osdep/mac/compat.h"
+ 
+-#if HAVE_COREAUDIO || HAVE_AVFOUNDATION
++#if (HAVE_COREAUDIO || HAVE_AVFOUNDATION) && !TARGET_OS_IPHONE
+ #include "audio/out/ao_coreaudio_properties.h"
+ #include <CoreAudio/HostTime.h>
+ #else
+ #include <mach/mach_time.h>
+ #endif
+ 
+-#if HAVE_COREAUDIO || HAVE_AVFOUNDATION
++#if (HAVE_COREAUDIO || HAVE_AVFOUNDATION) && !TARGET_OS_IPHONE
+ static bool ca_is_output_device(struct ao *ao, AudioDeviceID dev)
+ {
+     size_t n_buffers;
+@@ -300,7 +300,7 @@ int64_t ca_frames_to_ns(struct ao *ao, uint32_t frames)
+ 
+ int64_t ca_get_latency(const AudioTimeStamp *ts)
+ {
+-#if HAVE_COREAUDIO || HAVE_AVFOUNDATION
++#if (HAVE_COREAUDIO || HAVE_AVFOUNDATION) && !TARGET_OS_IPHONE
+     uint64_t out = AudioConvertHostTimeToNanos(ts->mHostTime);
+     uint64_t now = AudioConvertHostTimeToNanos(AudioGetCurrentHostTime());
+ 
+@@ -323,7 +323,7 @@ int64_t ca_get_latency(const AudioTimeStamp *ts)
+ #endif
+ }
+ 
+-#if HAVE_COREAUDIO || HAVE_AVFOUNDATION
++#if (HAVE_COREAUDIO || HAVE_AVFOUNDATION) && !TARGET_OS_IPHONE
+ bool ca_stream_supports_compressed(struct ao *ao, AudioStreamID stream)
+ {
+     AudioStreamRangedDescription *formats = NULL;
+diff --git a/audio/out/ao_coreaudio_utils.h b/audio/out/ao_coreaudio_utils.h
+index 85f674b..e71d39c 100644
+--- a/audio/out/ao_coreaudio_utils.h
++++ b/audio/out/ao_coreaudio_utils.h
+@@ -20,6 +20,7 @@
+ #define MPV_COREAUDIO_UTILS_H
+ 
+ #include <AudioToolbox/AudioToolbox.h>
++#include <TargetConditionals.h>
+ #include <inttypes.h>
+ #include <stdbool.h>
+ 
+@@ -53,7 +54,7 @@ bool check_ca_st(struct ao *ao, int level, OSStatus code, const char *message);
+     } while (0)
+ 
+ void ca_get_device_list(struct ao *ao, struct ao_device_list *list);
+-#if HAVE_COREAUDIO || HAVE_AVFOUNDATION
++#if (HAVE_COREAUDIO || HAVE_AVFOUNDATION) && !TARGET_OS_IPHONE
+ OSStatus ca_select_device(struct ao *ao, char* name, AudioDeviceID *device);
+ #endif
+ 
+@@ -71,7 +72,7 @@ bool ca_asbd_is_better(AudioStreamBasicDescription *req,
+ int64_t ca_frames_to_ns(struct ao *ao, uint32_t frames);
+ int64_t ca_get_latency(const AudioTimeStamp *ts);
+ 
+-#if HAVE_COREAUDIO || HAVE_AVFOUNDATION
++#if (HAVE_COREAUDIO || HAVE_AVFOUNDATION) && !TARGET_OS_IPHONE
+ bool ca_stream_supports_compressed(struct ao *ao, AudioStreamID stream);
+ OSStatus ca_lock_device(AudioDeviceID device, pid_t *pid);
+ OSStatus ca_unlock_device(AudioDeviceID device, pid_t *pid);
+diff --git a/meson.build b/meson.build
+index b15f310..d80fd69 100644
+--- a/meson.build
++++ b/meson.build
+@@ -882,9 +882,13 @@ if features['audiounit'] or features['coreaudio'] or features['avfoundation']
+                      'audio/out/ao_coreaudio_utils.c')
+ endif
+ 
+-if features['avfoundation']
++# iOS has no CoreAudio devices, and builds without cocoa.
++if features['avfoundation'] and not features['audiounit']
+     sources += files('audio/out/ao_coreaudio_properties.c')
+ endif
++if features['avfoundation'] and not features['cocoa']
++    sources += files('osdep/utils-mac.c')
++endif
+ 
+ jack_opt = get_option('jack').require(
+     get_option('gpl'),
+@@ -1840,7 +1844,8 @@ client_api_version = major + '.' + minor + '.0'
+ 
+ libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
+                  include_directories: incdir_public,
+-                 link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']),
++                 # Everything else is linked statically, and only used by it.
++                 link_args: ['-Wl,-exported_symbol,_mpv_*', '-Wl,-headerpad_max_install_names'],
+                  version: client_api_version, install: get_option('libmpv'),
+                  build_by_default: get_option('libmpv'))
+ 

@@ -34,6 +34,27 @@ jobs:
           fi
           xcodebuild -version
 
+      # libmpv for iOS, only built again if something in the folder changes.
+      - name: Restore libmpv
+        id: mpv
+        uses: actions/cache/restore@v6
+        with:
+          path: mpv-iphonesimulator.tar.gz
+          key: mpv-iphonesimulator-${{ hashFiles('lib/scripts/mpv_ios/**') }}
+
+      - name: Build libmpv
+        if: steps.mpv.outputs.cache-hit != 'true'
+        run: |
+          brew install --quiet meson ninja pkgconf
+          bash lib/scripts/mpv_ios/build.sh iphonesimulator mpv-iphonesimulator.tar.gz
+
+      - name: Save libmpv
+        if: steps.mpv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: mpv-iphonesimulator.tar.gz
+          key: ${{ steps.mpv.outputs.cache-primary-key }}
+
       - name: Setup flutter
         uses: subosito/flutter-action@v2
         with:
@@ -48,7 +69,13 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 iOS
 
+      - name: Use libmpv
+        run: bash lib/scripts/mpv_ios/install.sh mpv-iphonesimulator.tar.gz
+
       - name: Build for the simulator
+        env:
+          # Only this slice of libmpv is built.
+          FLUTTER_XCODE_ARCHS: arm64
         run: flutter build ios --simulator --debug -t lib/main_e2e.dart --dart-define-from-file=pili_release.json --no-pub
 
       - name: Run
@@ -60,9 +87,9 @@ jobs:
           mkdir -p out
           d=$(xcrun simctl get_app_container $id $b data)
           (xcrun simctl launch --console-pty $id $b > out/log.txt 2>&1 &)
-          for i in $(seq 1 340); do
+          for i in $(seq 1 170); do
             sleep 2
-            [ $((i % 5)) = 0 ] && xcrun simctl io $id screenshot --type=jpeg out/$(printf %03d $i).jpg >/dev/null 2>&1
+            [ $((i % 3)) = 0 ] && xcrun simctl io $id screenshot --type=jpeg out/$(printf %03d $i).jpg >/dev/null 2>&1
             find $d -name e2e.txt -exec cp {} out/e2e.txt \; 2>/dev/null
             if [ -z "$left" ] && grep -q '=== BACKGROUND' out/e2e.txt; then
               left=1; xcrun simctl launch $id com.apple.Preferences

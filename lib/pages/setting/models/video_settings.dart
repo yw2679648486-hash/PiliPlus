@@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/setting/widgets/ordered_multi_select_dialog.dart'
 import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliPlus/plugin/pl_player/models/audio_output_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/hwdec_type.dart';
+import 'package:PiliPlus/plugin/pl_player/models/ios_audio_output.dart';
 import 'package:PiliPlus/utils/filtering_text.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -142,6 +143,15 @@ List<SettingsModel> get videoSettings => [
       leading: const Icon(Icons.speaker_outlined),
       getSubtitle: () => '当前：${Pref.audioOutput}',
       onTap: _showAudioOutputDialog,
+    ),
+  if (Platform.isIOS)
+    NormalModel(
+      title: '音频输出',
+      leading: const Icon(Icons.speaker_outlined),
+      getSubtitle: () =>
+          '当前：${Pref.iosAudioOutput.label}。AVFoundation 更省电，支持系统的空间音频，但变速要晚一会儿才生效。'
+          '自动：看视频用 AudioUnit，听视频用 AVFoundation',
+      onTap: _showIOSAudioOutputDialog,
     ),
   NormalModel(
     title: '缓冲大小',
@@ -422,6 +432,24 @@ Future<void> _showAudioOutputDialog(
       SettingBoxKey.audioOutput,
       res.join(','),
     );
+    setState();
+  }
+}
+
+Future<void> _showIOSAudioOutputDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final res = await showDialog<IOSAudioOutput>(
+    context: context,
+    builder: (context) => SelectDialog<IOSAudioOutput>(
+      title: '音频输出',
+      value: Pref.iosAudioOutput,
+      values: [for (final e in IOSAudioOutput.values) (e, e.label)],
+    ),
+  );
+  if (res != null) {
+    await GStorage.setting.put(SettingBoxKey.iosAudioOutput, res.name);
     setState();
   }
 }

@@ -32,10 +32,12 @@ import 'package:PiliPlus/plugin/pl_player/models/audio_output_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/bottom_progress_behavior.dart';
 import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/hwdec_type.dart';
+import 'package:PiliPlus/plugin/pl_player/models/ios_audio_output.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
+import 'package:PiliPlus/utils/ios/device_state.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -251,10 +253,13 @@ abstract final class Pref {
     if (codecs is List) {
       return codecs.map((i) => VideoDecodeFormatType.values.byName(i)).toList();
     }
-    // iOS 内置的 FFmpeg 没有 AV1 硬解，只能放在最后兜底
-    return Platform.isIOS
-        ? const <VideoDecodeFormatType>[.HEVC, .AVC, .AV1]
-        : const <VideoDecodeFormatType>[.AVC, .AV1];
+    if (Platform.isIOS) {
+      // A17 Pro 及以后有 AV1 硬解，码率最低；没有硬解时只能放在最后兜底
+      return IOSDeviceState.supportsAV1
+          ? const <VideoDecodeFormatType>[.AV1, .HEVC, .AVC]
+          : const <VideoDecodeFormatType>[.HEVC, .AVC, .AV1];
+    }
+    return const <VideoDecodeFormatType>[.AVC, .AV1];
   }
 
   static List<VideoDecodeFormatType> get preferCodecsCellular {
@@ -921,6 +926,12 @@ abstract final class Pref {
     SettingBoxKey.audioOutput,
     defaultValue: AudioOutput.defaultValue,
   );
+
+  static IOSAudioOutput get iosAudioOutput =>
+      IOSAudioOutput.values.asNameMap()[_setting.get(
+        SettingBoxKey.iosAudioOutput,
+      )] ??
+      .auto;
 
   static bool get enableAi =>
       _setting.get(SettingBoxKey.enableAi, defaultValue: false);
