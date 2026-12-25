@@ -204,7 +204,7 @@ Future<void> _liveRooms() async {
         .whereType<int>()
         .take(6),
   ];
-  for (var i = 0; i < 16; i++) {
+  for (var i = 0; i < 14; i++) {
     final room = rooms[(i ~/ 3) % rooms.length];
     // Like the one time the picture was missing: a video is closed, which makes
     // the one below load again, and that is left before it plays.
@@ -230,16 +230,23 @@ Future<void> _liveRooms() async {
     e2e('--- $i room $room $kind');
     PageUtils.toLiveRoom(room);
     Player? p;
-    await _wait(1500);
-    for (var n = 0; n < 14; n++) {
-      await _wait(500);
+    final watch = Stopwatch()..start();
+    int? opened, played;
+    while (watch.elapsedMilliseconds < 25000) {
+      await _wait(200);
       p = PlPlayerController.instance?.videoPlayerController;
-      if (p != null && p.state.position.inMilliseconds > 800) break;
+      if (p?.getProperty('path').contains('live-bvc') != true) continue;
+      opened ??= watch.elapsedMilliseconds;
+      if (p!.state.position.inMilliseconds > 800) {
+        played = watch.elapsedMilliseconds;
+        break;
+      }
     }
-    await _wait(1000);
+    await _wait(1500);
     p = PlPlayerController.instance?.videoPlayerController;
     e2e(
-      '${p?.getProperty('vid') == 'no' ? 'NO PICTURE ' : ''}$_state '
+      '${p?.getProperty('vid') == 'no' ? 'NO PICTURE ' : ''}'
+      'opened=$opened played=$played $_state '
       'log=${p?.getProperty('log-file').split('/').last} '
       'vo=${p?.getProperty('current-vo')} '
       'configured=${p?.getProperty('vo-configured')} '
