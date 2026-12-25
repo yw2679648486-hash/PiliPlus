@@ -45,7 +45,8 @@ jobs:
       - name: Build libmpv
         if: steps.mpv.outputs.cache-hit != 'true'
         run: |
-          brew install --quiet meson ninja pkgconf
+          # Homebrew would build Python first on Intel, the rest is there already.
+          pipx install meson==1.13.1
           bash lib/scripts/mpv_ios/build.sh iphoneos mpv-iphoneos.tar.gz
 
       - name: Save libmpv
