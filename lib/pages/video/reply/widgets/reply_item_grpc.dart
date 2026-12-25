@@ -35,6 +35,7 @@ import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_header_layout.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_layout.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_threaded_indent_box.dart';
+import 'package:PiliPlus/pages/video/reply/widgets/reply_tokens.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/zan_grpc.dart';
 import 'package:PiliPlus/pages/video/reply_reply/tree.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -809,22 +810,6 @@ class ReplyItemGrpc extends StatelessWidget {
     final List<InlineSpan> spanChildren = <InlineSpan>[];
     bool hasNote = false;
 
-    final urlKeys = content.urls.keys;
-    // 构建正则表达式
-    final List<String> specialTokens = [
-      ...content.emotes.keys,
-      ...content.topics.keys.map((e) => '#$e#'),
-      ...content.atNameToMid.keys.map((e) => '@$e'),
-      ...urlKeys,
-    ];
-    String patternStr = [
-      ...specialTokens.map(RegExp.escape),
-      r'(?:\d+[:：])?\d+[:：]\d+',
-      r'\{vote:\d+?\}',
-      Constants.urlRegex.pattern,
-    ].join('|');
-    final RegExp pattern = RegExp(patternStr);
-
     late List<String> matchedUrls = [];
 
     void addPlainTextSpan(str) {
@@ -897,148 +882,132 @@ class ReplyItemGrpc extends StatelessWidget {
     }
 
     // 分割文本并处理每个部分
-    content.message.splitMapJoin(
-      pattern,
-      onMatch: (Match match) {
-        String matchStr = match[0]!;
-        late final name = matchStr.substring(1);
-        late final topic = matchStr.substring1;
-        if (content.emotes.containsKey(matchStr)) {
-          // 处理表情
-          final emote = content.emotes[matchStr]!;
-          final size = emote.size.toInt() * 20.0;
-          final url = emote.hasWebpUrl()
-              ? emote.webpUrl
-              : emote.hasGifUrl()
-              ? emote.gifUrl
-              : emote.url;
-          spanChildren.add(
-            WidgetSpan(
-              child: emoteTooltipBuilder(
-                url: url,
-                emote: matchStr,
-                triggerMode: .tap,
-                jumpUrl: emote.hasJumpUrl() ? emote.jumpUrl : null,
-                colorScheme: colorScheme,
-                child: NetworkImgLayer(
-                  src: url,
-                  type: .emote,
-                  width: size,
-                  height: size,
-                ),
+    for (final (:text, :isSpecial) in ReplyTokens.of(content)) {
+      if (!isSpecial) {
+        addPlainTextSpan(text);
+        continue;
+      }
+      String matchStr = text;
+      late final name = matchStr.substring(1);
+      late final topic = matchStr.substring1;
+      if (content.emotes.containsKey(matchStr)) {
+        // 处理表情
+        final emote = content.emotes[matchStr]!;
+        final size = emote.size.toInt() * 20.0;
+        final url = emote.hasWebpUrl()
+            ? emote.webpUrl
+            : emote.hasGifUrl()
+            ? emote.gifUrl
+            : emote.url;
+        spanChildren.add(
+          WidgetSpan(
+            child: emoteTooltipBuilder(
+              url: url,
+              emote: matchStr,
+              triggerMode: .tap,
+              jumpUrl: emote.hasJumpUrl() ? emote.jumpUrl : null,
+              colorScheme: colorScheme,
+              child: NetworkImgLayer(
+                src: url,
+                type: .emote,
+                width: size,
+                height: size,
               ),
             ),
-          );
-        } else if (matchStr.startsWith("@") &&
-            content.atNameToMid.containsKey(name)) {
-          // 处理@用户
+          ),
+        );
+      } else if (matchStr.startsWith("@") &&
+          content.atNameToMid.containsKey(name)) {
+        // 处理@用户
+        spanChildren.add(
+          TextSpan(
+            text: matchStr,
+            style: TextStyle(color: colorScheme.primary),
+            recognizer: NoDeadlineTapGestureRecognizer()
+              ..onTap = () =>
+                  Get.toNamed('/member?mid=${content.atNameToMid[name]}'),
+          ),
+        );
+      } else if (_voteRegExp.hasMatch(matchStr)) {
+        spanChildren.add(
+          TextSpan(
+            text: '投票: ${content.vote.title}',
+            style: TextStyle(color: colorScheme.primary),
+            recognizer: NoDeadlineTapGestureRecognizer()
+              ..onTap = () => showVoteDialog(context, content.vote.id.toInt()),
+          ),
+        );
+      } else if (_timeRegExp.hasMatch(matchStr)) {
+        matchStr = matchStr.replaceAll('：', ':');
+        bool isValid = false;
+        try {
+          final tag = getTag?.call() ?? Get.arguments?['heroTag'];
+          if (tag != null) {
+            final ctr = Get.find<VideoDetailController>(tag: tag);
+            isValid =
+                DurationUtils.parseDuration(matchStr) * 1000 <=
+                ctr.data.timeLength!;
+          }
+        } catch (e) {
+          if (kDebugMode) debugPrint('failed to validate: $e');
+        }
+        spanChildren.add(
+          TextSpan(
+            text: isValid ? ' $matchStr ' : matchStr,
+            style: isValid ? TextStyle(color: colorScheme.primary) : null,
+            recognizer: isValid
+                ? (NoDeadlineTapGestureRecognizer()
+                    ..onTap = () {
+                      try {
+                        SmartDialog.showToast('跳转至：$matchStr');
+                        Get.find<VideoDetailController>(
+                          tag: Get.arguments['heroTag'],
+                        ).plPlayerController.seekTo(
+                          Duration(
+                            seconds: DurationUtils.parseDuration(matchStr),
+                          ),
+                        );
+                      } catch (e) {
+                        SmartDialog.showToast('跳转失败: $e');
+                      }
+                    })
+                : null,
+          ),
+        );
+      } else {
+        final url = content.urls[matchStr];
+        if (url != null && !matchedUrls.contains(matchStr)) {
+          addUrl(matchStr, url, addPlainText: true);
+          // 只显示一次
+          matchedUrls.add(matchStr);
+        } else if (matchStr.length > 1 && content.topics[topic] != null) {
           spanChildren.add(
             TextSpan(
               text: matchStr,
               style: TextStyle(color: colorScheme.primary),
               recognizer: NoDeadlineTapGestureRecognizer()
-                ..onTap = () =>
-                    Get.toNamed('/member?mid=${content.atNameToMid[name]}'),
+                ..onTap = () {
+                  Get.toNamed(
+                    '/searchResult',
+                    parameters: {'keyword': topic},
+                  );
+                },
             ),
           );
-        } else if (_voteRegExp.hasMatch(matchStr)) {
+        } else if (Constants.urlRegex.hasMatch(matchStr)) {
           spanChildren.add(
             TextSpan(
-              text: '投票: ${content.vote.title}',
+              text: matchStr,
               style: TextStyle(color: colorScheme.primary),
               recognizer: NoDeadlineTapGestureRecognizer()
-                ..onTap = () =>
-                    showVoteDialog(context, content.vote.id.toInt()),
-            ),
-          );
-        } else if (_timeRegExp.hasMatch(matchStr)) {
-          matchStr = matchStr.replaceAll('：', ':');
-          bool isValid = false;
-          try {
-            final tag = getTag?.call() ?? Get.arguments?['heroTag'];
-            if (tag != null) {
-              final ctr = Get.find<VideoDetailController>(tag: tag);
-              isValid =
-                  DurationUtils.parseDuration(matchStr) * 1000 <=
-                  ctr.data.timeLength!;
-            }
-          } catch (e) {
-            if (kDebugMode) debugPrint('failed to validate: $e');
-          }
-          spanChildren.add(
-            TextSpan(
-              text: isValid ? ' $matchStr ' : matchStr,
-              style: isValid ? TextStyle(color: colorScheme.primary) : null,
-              recognizer: isValid
-                  ? (NoDeadlineTapGestureRecognizer()
-                      ..onTap = () {
-                        try {
-                          SmartDialog.showToast('跳转至：$matchStr');
-                          Get.find<VideoDetailController>(
-                            tag: Get.arguments['heroTag'],
-                          ).plPlayerController.seekTo(
-                            Duration(
-                              seconds: DurationUtils.parseDuration(matchStr),
-                            ),
-                          );
-                        } catch (e) {
-                          SmartDialog.showToast('跳转失败: $e');
-                        }
-                      })
-                  : null,
+                ..onTap = () => PageUtils.handleWebview(matchStr),
             ),
           );
         } else {
-          final url = content.urls[matchStr];
-          if (url != null && !matchedUrls.contains(matchStr)) {
-            addUrl(matchStr, url, addPlainText: true);
-            // 只显示一次
-            matchedUrls.add(matchStr);
-          } else if (matchStr.length > 1 && content.topics[topic] != null) {
-            spanChildren.add(
-              TextSpan(
-                text: matchStr,
-                style: TextStyle(color: colorScheme.primary),
-                recognizer: NoDeadlineTapGestureRecognizer()
-                  ..onTap = () {
-                    Get.toNamed(
-                      '/searchResult',
-                      parameters: {'keyword': topic},
-                    );
-                  },
-              ),
-            );
-          } else if (Constants.urlRegex.hasMatch(matchStr)) {
-            spanChildren.add(
-              TextSpan(
-                text: matchStr,
-                style: TextStyle(color: colorScheme.primary),
-                recognizer: NoDeadlineTapGestureRecognizer()
-                  ..onTap = () => PageUtils.handleWebview(matchStr),
-              ),
-            );
-          } else {
-            addPlainTextSpan(matchStr);
-          }
+          addPlainTextSpan(matchStr);
         }
-        return '';
-      },
-      onNonMatch: (String nonMatchStr) {
-        addPlainTextSpan(nonMatchStr);
-        return nonMatchStr;
-      },
-    );
-
-    // if (urlKeys.isNotEmpty) {
-    //   List<String> unmatchedItems = urlKeys
-    //       .where((url) => !matchedUrls.contains(url))
-    //       .toList();
-    //   if (unmatchedItems.isNotEmpty) {
-    //     for (final patternStr in unmatchedItems) {
-    //       addUrl(patternStr, content.urls[patternStr]!);
-    //     }
-    //   }
-    // }
+      }
+    }
 
     if (!hasNote && replyControl.isNote && replyControl.isNoteV2) {
       final Color color;

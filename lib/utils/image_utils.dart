@@ -16,6 +16,7 @@ import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/share_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:collection/collection.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:live_photo_maker/live_photo_maker.dart';
@@ -211,7 +212,45 @@ abstract final class ImageUtils {
     r'(@(\d+[a-z]_?)*)(\..*)?$',
     caseSensitive: false,
   );
-  static String thumbnailUrl(String? src, {int quality = 1}) {
+
+  /// Sizes to ask the server for, in physical pixels. Few of them, so that the
+  /// places that show the same image share the downloaded file.
+  static const _widths = [96, 144, 192, 288, 384, 480, 600, 720, 960, 1280];
+
+  /// Low quality is only good enough for images that are shrunk afterwards. A
+  /// cover for a card is still smaller this way than the original at 10.
+  static const _minResizedQuality = 75;
+
+  static const _maxShown = 300;
+  static final _shown = <String, String>{};
+
+  /// The address of the resized version of [src] that was used last. It is
+  /// most likely cached, and can be shown until a larger one is loaded.
+  static String? shownUrl(String? src) => _shown[src];
+
+  /// The suffix for an image that covers [width] x [height] physical pixels,
+  /// `null` to use the original size. The server never enlarges images.
+  static String? _resizeParams(String src, double? width, double? height) {
+    if (width == null || !width.isFinite || width <= 0) return null;
+    // Animations may lose frames.
+    if (Uri.tryParse(src)?.path.toLowerCase().endsWith('.gif') ?? true) {
+      return null;
+    }
+    // Rounding the size of the screen must not select the next one.
+    final target = _widths.where((e) => e >= width - 2).firstOrNull;
+    if (target == null) return null;
+    if (height == null || !height.isFinite || height <= 0) return '${target}w';
+    return '${target}w_${(target * height / width).ceil()}h_1e';
+  }
+
+  /// With [width] and [height], in physical pixels, no more than what is needed
+  /// to fill them is loaded.
+  static String thumbnailUrl(
+    String? src, {
+    int quality = 1,
+    double? width,
+    double? height,
+  }) {
     if (src != null && quality != 100) {
       quality = math.max(quality, GlobalData().imgQuality);
       bool hasMatch = false;
@@ -227,6 +266,16 @@ abstract final class ImageUtils {
         },
       );
       if (!hasMatch) {
+        if (_resizeParams(src, width, height) case final params?) {
+          final url =
+              '$src@${params}_${math.max(quality, _minResizedQuality)}q.webp'
+                  .http2https;
+          _shown
+            ..remove(src)
+            ..[src] = url;
+          if (_shown.length > _maxShown) _shown.remove(_shown.keys.first);
+          return url;
+        }
         src += '@${quality}q.webp';
       }
     }

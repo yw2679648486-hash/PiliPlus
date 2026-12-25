@@ -29,6 +29,7 @@ import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/render_size.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/spare_player.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -157,7 +158,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   int? width;
   int? height;
 
-  late final tryLook = !Accounts.get(AccountType.video).isLogin && Pref.p1080;
+  static bool get shouldTryLook =>
+      !Accounts.get(AccountType.video).isLogin && Pref.p1080;
+  late final tryLook = shouldTryLook;
 
   late DataSource dataSource;
 
@@ -913,9 +916,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
       if (_playerCount == 0) {
         _removeListeners();
-        _videoPlayerController?.dispose();
+        if (_videoPlayerController case final player?) _releasePlayer(player);
         _videoPlayerController = null;
-        _videoController = null;
         return;
       }
 
@@ -1000,34 +1002,47 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (type == SuperResolutionType.disable) {
       return pp.command(const ['change-list', 'glsl-shaders', 'clr', '']);
     }
+    final shadersDirPath = await copyShadersToExternalDirectory;
+    // It may be the player of somebody else by now.
+    if (pp != _videoPlayerController) return;
     return pp.command([
       'change-list',
       'glsl-shaders',
       'set',
-      PathUtils.buildShadersAbsolutePath(
-        await copyShadersToExternalDirectory,
-        type.shaders,
-      ),
+      PathUtils.buildShadersAbsolutePath(shadersDirPath, type.shaders),
     ]);
+  }
+
+  late final PlayerConfig _playerConfig = (
+    hwdec: hwdec,
+    videoSync: Pref.videoSync,
+    autosync: Pref.autosync,
+    audioOutput: Platform.isAndroid ? Pref.audioOutput : null,
+  );
+
+  /// To be called when a player will be needed soon.
+  void preparePlayer() {
+    if (_videoPlayerController == null && !_processing) {
+      SparePlayer.instance.prepare(_playerConfig);
+    }
+  }
+
+  /// [player] must not be used afterwards.
+  void _releasePlayer(NativePlayer player) {
+    if (_videoController case final output?) {
+      SparePlayer.instance.give(_playerConfig, (
+        player: player,
+        output: output,
+      ));
+    } else {
+      player.dispose();
+    }
+    _videoController = null;
   }
 
   Future<Player> _initPlayer() async {
     assert(_videoPlayerController == null);
-    final opt = {
-      'video-sync': Pref.videoSync,
-      if (Platform.isAndroid) 'ao': Pref.audioOutput,
-    };
-    final autosync = Pref.autosync;
-    if (autosync != '0') {
-      opt['autosync'] = autosync;
-    }
-
-    final player = await Player.create(
-      configuration: PlayerConfiguration(
-        logLevel: kDebugMode ? .warn : .error,
-        options: opt,
-      ),
-    );
+    final (:player, :output) = await SparePlayer.instance.take(_playerConfig);
 
     // >100% 的音量走 af 增益+限幅，避免直接放大 mpv volume 导致削波
     await setVolumeCapped(
@@ -1036,24 +1051,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     );
 
     assert(_videoController == null);
-
-    _videoController = await VideoController.create(
-      player,
-      configuration: VideoControllerConfiguration(
-        enableHardwareAcceleration: hwdec != null,
-        androidAttachSurfaceAfterVideoParameters: false,
-        hwdec: hwdec,
-      ),
-    );
-
-    if (Platform.isAndroid) {
-      // Avoid sizing the surface using mpv's idle window between media loads.
-      player.setProperty('force-window', 'no');
-    } else if (Platform.isIOS) {
-      // The texture always has the aspect ratio of the video, except for the
-      // rounding of a limited size, which must not add a black line.
-      player.setProperty('keepaspect', 'no');
-    }
+    _videoController = output;
 
     player.setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl);
 
@@ -1082,9 +1080,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       player = await _initPlayer();
       if (_playerCount == 0) {
         _removeListeners();
-        player.dispose();
-        player = null;
-        _videoController = null;
+        _releasePlayer(player);
         return;
       }
       _videoPlayerController = player;
@@ -1124,6 +1120,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     assert(!isLive || seekTo == null);
     // The size of the next video is unknown yet.
     if (Platform.isIOS) await _videoController?.setSize();
+    // It may belong to somebody else by now.
+    if (_videoPlayerController != player) return;
     await player.open(
       Media(
         video,
@@ -2086,7 +2084,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (kDebugMode) {
       debugPrint('dispose player');
     }
-    _videoPlayerController?.dispose();
+    if (_videoPlayerController case final player?) _releasePlayer(player);
     _videoPlayerController = null;
     _videoController = null;
     _instance = null;

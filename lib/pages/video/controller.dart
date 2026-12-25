@@ -45,6 +45,7 @@ import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/medialist/view.dart';
 import 'package:PiliPlus/pages/video/note/view.dart';
+import 'package:PiliPlus/pages/video/play_url_prefetch.dart';
 import 'package:PiliPlus/pages/video/post_panel/view.dart';
 import 'package:PiliPlus/pages/video/send_danmaku/view.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
@@ -1100,13 +1101,40 @@ class VideoDetailController extends GetxController
     );
   }
 
-  Future<void> _supplementVideoQualities() async {
-    final quality = data.missingVideoQualityBelowHighest;
-    if (quality == -1) return;
-    final result = await _getVideoUrl(quality);
-    if (result case Success(:final response)) {
-      data.dash!.video!.merge(response.dash?.video);
+  Future<LoadingState<PlayUrlModel>> _getFirstVideoUrl(bool fromReset) {
+    if (!fromReset &&
+        isUgc &&
+        epId == null &&
+        seasonId == null &&
+        _actualVideoType == null &&
+        currLang.value == null) {
+      final result = PlayUrlPrefetch.instance.take(bvid, cid.value);
+      if (result != null) return result;
     }
+    return _getVideoUrl(VideoQuality.hdrVivid.code);
+  }
+
+  /// Asks for the quality that is left out of the first answer. Only returns
+  /// something to wait for if it is the one to play.
+  Future<void>? _supplementVideoQualities(int preferQuality) {
+    final data = this.data;
+    final quality = data.missingVideoQualityBelowHighest;
+    if (quality == -1) return null;
+    final future = _getVideoUrl(quality).then((result) {
+      if (result case Success(:final response)) {
+        data.dash!.video!.merge(response.dash?.video);
+      }
+    });
+    final target = VideoUtils.findTargetQuality(
+      data.dash!.video!,
+      data.acceptQuality,
+      preferQuality,
+    );
+    if (!data.dash!.video!.availableVideoQualities.contains(target)) {
+      return future;
+    }
+    future.ignore();
+    return null;
   }
 
   Volume? volume;
@@ -1152,6 +1180,12 @@ class VideoDetailController extends GetxController
     if (plPlayerController.enableSponsorBlock && isBlock && !fromReset) {
       querySponsorBlock(bvid: bvid, cid: cid.value);
     }
+    if (_autoPlay.value || plPlayerController.preInitPlayer) {
+      plPlayerController.preparePlayer();
+    }
+    final queryCid = cid.value;
+    // What doesn't depend on each other is done at the same time.
+    final request = _getFirstVideoUrl(fromReset)..ignore();
     if (PlatformUtils.isMobile || Platform.isLinux) {
       final isWiFi = await ConnectivityUtils.isWiFi;
       if (plPlayerController.cacheVideoQa == null) {
@@ -1167,15 +1201,23 @@ class VideoDetailController extends GetxController
       CdnSelector.instance.isWiFi = isWiFi;
     }
 
-    final queryCid = cid.value;
-    final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    final result = await request;
     if (isClosed || queryCid != cid.value) return;
 
     if (result case Success(:final response)) {
       data = response;
+      var cacheVideoQa = plPlayerController.cacheVideoQa!;
+      final isTooHot =
+          cacheVideoQa > VideoQuality.high1080.code &&
+          !fromReset &&
+          IOSDeviceState.shouldSavePower;
+      if (isTooHot) cacheVideoQa = VideoQuality.high1080.code;
       if (data.dash != null) {
-        await _supplementVideoQualities();
-        if (isClosed || queryCid != cid.value) return;
+        final supplement = _supplementVideoQualities(cacheVideoQa);
+        if (supplement != null) {
+          await supplement;
+          if (isClosed || queryCid != cid.value) return;
+        }
       }
 
       languages.value = data.language?.items;
@@ -1249,11 +1291,7 @@ class VideoDetailController extends GetxController
         );
         return;
       }
-      var cacheVideoQa = plPlayerController.cacheVideoQa!;
-      if (cacheVideoQa > VideoQuality.high1080.code &&
-          !fromReset &&
-          IOSDeviceState.shouldSavePower) {
-        cacheVideoQa = VideoQuality.high1080.code;
+      if (isTooHot) {
         SmartDialog.showToast(
           IOSDeviceState.isHot ? '手机过热，已降为1080P' : '低电量模式，已降为1080P',
         );

@@ -43,9 +43,25 @@ class _RcmdPageState extends State<RcmdPage>
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverPadding(
-              padding: const .only(top: Style.cardSpace, bottom: 100),
+              padding: const .only(top: Style.cardSpace),
               sliver: Obx(
                 () => _buildBody(colorScheme, controller.loadingState.value),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 100,
+                child: Align(
+                  alignment: .topCenter,
+                  child: Obx(
+                    () => controller.loadMoreFailed.value
+                        ? TextButton(
+                            onPressed: controller.onLoadMore,
+                            child: const Text('加载失败，点击重试'),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ),
               ),
             ),
           ],
@@ -121,23 +137,12 @@ class _RcmdPageState extends State<RcmdPage>
                         : index;
                     return VideoCardV(
                       videoItem: response[actualIndex],
-                      onRemove: () {
-                        if (controller.lastRefreshAt != null &&
-                            actualIndex < controller.lastRefreshAt!) {
-                          controller.lastRefreshAt =
-                              controller.lastRefreshAt! - 1;
-                        }
-                        controller.loadingState
-                          ..value.data!.removeAt(actualIndex)
-                          ..refresh();
-                      },
+                      onRemove: () => controller.onRemove(actualIndex),
                     );
                   } else {
                     return VideoCardV(
                       videoItem: response[index],
-                      onRemove: () => controller.loadingState
-                        ..value.data!.removeAt(index)
-                        ..refresh(),
+                      onRemove: () => controller.onRemove(index),
                     );
                   }
                 },

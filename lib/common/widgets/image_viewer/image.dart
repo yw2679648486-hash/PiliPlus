@@ -291,6 +291,9 @@ class _ImageState extends State<Image> with WidgetsBindingObserver {
 
   bool _isPaused = false;
 
+  /// Whether [_imageInfo] is from the [Image.placeholder].
+  bool _isPlaceholder = false;
+
   ImageStream? _placeholderStream;
   ImageStreamListener? _placeholderStreamListener;
 
@@ -312,6 +315,7 @@ class _ImageState extends State<Image> with WidgetsBindingObserver {
           return;
         }
         _replaceImage(info: image);
+        _isPlaceholder = true;
       },
     );
     _placeholderStream!.addListener(_placeholderStreamListener!);
@@ -461,6 +465,7 @@ class _ImageState extends State<Image> with WidgetsBindingObserver {
       );
     }
     _imageInfo = info;
+    _isPlaceholder = false;
   }
 
   void _updateSourceStream(ImageStream newStream) {
@@ -540,13 +545,17 @@ class _ImageState extends State<Image> with WidgetsBindingObserver {
       final imgRatio = imgHeight / imgWidth;
       isLongPic =
           imgRatio > Style.imgMaxRatio &&
-          imgHeight > widget.containerSize.height;
+          (_isPlaceholder || imgHeight > widget.containerSize.height);
       if (isLongPic) {
         final compatWidth = math.min(650.0, widget.containerSize.width);
         minScale = compatWidth / widget.containerSize.height * imgRatio;
         maxScale = math.max(widget.maxScale, minScale * 3);
       }
-      childSize = Size(imgWidth, imgHeight);
+      final size = Size(imgWidth, imgHeight);
+      // It may be a smaller version of the image.
+      childSize = _isPlaceholder
+          ? applyBoxFit(.contain, size, widget.containerSize).destination
+          : size;
     } else {
       childSize = .zero;
       isLongPic = false;
@@ -563,7 +572,10 @@ class _ImageState extends State<Image> with WidgetsBindingObserver {
       doubleTapGestureRecognizer: widget.doubleTapGestureRecognizer,
       horizontalDragGestureRecognizer: widget.horizontalDragGestureRecognizer,
       onChangePage: widget.onChangePage,
-      child: RawImage(image: _imageInfo?.image),
+      child: RawImage(
+        image: _imageInfo?.image,
+        fit: _isPlaceholder ? .contain : null,
+      ),
     );
 
     // if (!widget.excludeFromSemantics) {

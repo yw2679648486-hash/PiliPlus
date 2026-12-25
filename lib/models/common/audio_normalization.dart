@@ -57,6 +57,8 @@ enum AudioNormalization {
 }
 
 mixin AudioNormalizationMixin {
+  static bool get isEnabled =>
+      Platform.isAndroid && Pref.audioNormalization != '0';
   late final _audioNormalization = Pref.audioNormalization;
   late final enableAudioNormalization =
       Platform.isAndroid && _audioNormalization != '0';

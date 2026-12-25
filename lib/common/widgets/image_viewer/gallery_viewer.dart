@@ -450,11 +450,18 @@ class _GalleryViewerState extends State<GalleryViewer>
           onDragStart: _onDragStart,
           onDragUpdate: _onDragUpdate,
           onDragEnd: _onDragEnd,
-          placeholder: widget.quality == _quality
-              ? null
-              : CachedNetworkImageProvider(
-                  ImageUtils.thumbnailUrl(item.url, quality: widget.quality),
-                ),
+          placeholder: switch (ImageUtils.shownUrl(item.url)) {
+            final url? => CachedNetworkImageProvider(url),
+            _ =>
+              widget.quality == _quality
+                  ? null
+                  : CachedNetworkImageProvider(
+                      ImageUtils.thumbnailUrl(
+                        item.url,
+                        quality: widget.quality,
+                      ),
+                    ),
+          },
         );
         if (isLongPic) {
           return child;
