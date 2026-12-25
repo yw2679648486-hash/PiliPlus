@@ -32,8 +32,8 @@ case "$SDK" in
     IOS_GL=enabled
     ;;
   iphonesimulator)
-    TARGET="arm64-apple-ios$MIN_IOS-simulator"
-    SLICE=ios-arm64-simulator
+    TARGET="x86_64-apple-ios$MIN_IOS-simulator"
+    SLICE=ios-x86_64-simulator
     SUBSYSTEM=ios-simulator
     IOS_GL=disabled
     ;;
@@ -102,8 +102,8 @@ write_cross_file() {
 system = 'darwin'
 subsystem = '$SUBSYSTEM'
 kernel = 'xnu'
-cpu_family = 'aarch64'
-cpu = 'arm64'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
 endian = 'little'
 
 [binaries]
@@ -115,6 +115,9 @@ ar = '$AR'
 nm = '$NM'
 strip = '$STRIP'
 pkg-config = '$(command -v pkg-config)'
+
+[properties]
+needs_exe_wrapper = true
 
 [built-in options]
 c_args = $flags
@@ -149,7 +152,7 @@ build_mbedtls() {
   python3 "$dir/scripts/config.py" -f "$dir/include/mbedtls/mbedtls_config.h" set MBEDTLS_THREADING_PTHREAD
   cmake -S "$dir" -B "$dir/out" -G Ninja \
     -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$SYSROOT" \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_IOS" \
+    -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_IOS" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF \
@@ -195,7 +198,7 @@ build_ffmpeg() {
   done
   cd "$dir"
   ./configure \
-    --prefix="$PREFIX" --enable-cross-compile --target-os=darwin --arch=arm64 \
+    --prefix="$PREFIX" --enable-cross-compile --target-os=darwin --arch=x86_64 --disable-x86asm \
     --cc="$CC" --cxx="$CXX" --objcc="$CC" --as="$CC" --ar="$AR" --nm="$NM" \
     --ranlib="$RANLIB" --strip="$STRIP" --host-cc=/usr/bin/clang \
     --pkg-config=pkg-config --pkg-config-flags=--static \
@@ -203,7 +206,7 @@ build_ffmpeg() {
     --extra-ldflags="${FLAGS[*]}" \
     --disable-autodetect --disable-all --disable-debug \
     --disable-shared --enable-static --enable-pic --enable-pthreads \
-    --enable-optimizations --enable-neon --enable-version3 \
+    --enable-optimizations --enable-version3 \
     --enable-avcodec --enable-avformat --enable-avfilter --enable-avutil \
     --enable-swresample --enable-swscale --enable-network \
     --enable-zlib --enable-mbedtls --enable-libdav1d \
@@ -222,8 +225,6 @@ build_ffmpeg() {
       missing=1
     fi
   done
-  grep -E "define HAVE_(NEON|DOTPROD|I8MM) " config.h
-  grep -q "define HAVE_NEON 1" config.h || missing=1
   [ $missing = 0 ]
   make -j"$JOBS"
   make install
@@ -323,9 +324,9 @@ step fribidi meson_install fribidi -Ddocs=false -Dbin=false -Dtests=false
 step harfbuzz meson_install harfbuzz \
   -Draster=disabled -Dvector=disabled -Dgpu=disabled -Dsubset=disabled \
   -Dtests=disabled -Dutilities=disabled
-step libass meson_install libass -Dcoretext=enabled -Dasm=enabled
+step libass meson_install libass -Dcoretext=enabled -Dasm=disabled
 step dav1d meson_install dav1d \
-  -Denable_tools=false -Denable_tests=false -Denable_asm=true
+  -Denable_tools=false -Denable_tests=false -Denable_asm=false
 step mbedtls build_mbedtls
 step libplacebo meson_install libplacebo -Ddemos=false
 step ffmpeg build_ffmpeg

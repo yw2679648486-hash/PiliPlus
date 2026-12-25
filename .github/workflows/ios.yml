@@ -34,13 +34,16 @@ jobs:
           fi
           xcodebuild -version
 
+      - name: Check for a simulator
+        run: xcrun simctl list devices available | grep iPhone
+
       # libmpv for iOS, only built again if something in the folder changes.
       - name: Restore libmpv
         id: mpv
         uses: actions/cache/restore@v6
         with:
           path: mpv-iphonesimulator.tar.gz
-          key: mpv-iphonesimulator-${{ hashFiles('lib/scripts/mpv_ios/**') }}
+          key: mpv-iphonesimulator-x64-${{ hashFiles('lib/scripts/mpv_ios/**') }}
 
       - name: Build libmpv
         if: steps.mpv.outputs.cache-hit != 'true'
@@ -75,11 +78,12 @@ jobs:
       - name: Build for the simulator
         env:
           # Only this slice of libmpv is built.
-          FLUTTER_XCODE_ARCHS: arm64
+          FLUTTER_XCODE_ARCHS: x86_64
         run: flutter build ios --simulator --debug -t lib/main_e2e.dart --dart-define-from-file=pili_release.json --no-pub
 
       - name: Run
         run: |
+          xcrun simctl list runtimes
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']][-1])")
           xcrun simctl boot $id; xcrun simctl bootstatus $id
           xcrun simctl install $id build/ios/iphonesimulator/Runner.app
