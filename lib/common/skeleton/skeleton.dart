@@ -29,9 +29,12 @@ class _SkeletonState extends State<Skeleton> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_isEnabled) return widget.child;
     return ListenableBuilder(
-      listenable: SkeletonClock.instance,
+      // Only the clock stops while nobody can see it. The [ShaderMask] has to
+      // stay, since a list doesn't allow to replace what is directly in it.
+      listenable: _isEnabled
+          ? SkeletonClock.instance
+          : const AlwaysStoppedAnimation(0),
       builder: (context, child) => ShaderMask(
         blendMode: BlendMode.srcATop,
         shaderCallback: (Rect bounds) {
