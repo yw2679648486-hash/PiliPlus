@@ -136,10 +136,20 @@ index 85f674b..e71d39c 100644
  OSStatus ca_lock_device(AudioDeviceID device, pid_t *pid);
  OSStatus ca_unlock_device(AudioDeviceID device, pid_t *pid);
 diff --git a/meson.build b/meson.build
-index b15f310..d80fd69 100644
+index b15f310..19cdd78 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -882,9 +882,13 @@ if features['audiounit'] or features['coreaudio'] or features['avfoundation']
+@@ -688,7 +688,8 @@ if features['dvdnav']
+     sources += files('stream/stream_dvdnav.c')
+ endif
+ 
+-iconv = dependency('iconv', required: get_option('iconv'))
++# iOS only has a shared one.
++iconv = dependency('iconv', required: get_option('iconv'), static: false)
+ features += {'iconv': iconv.found()}
+ if features['iconv']
+     dependencies += iconv
+@@ -882,9 +883,13 @@ if features['audiounit'] or features['coreaudio'] or features['avfoundation']
                       'audio/out/ao_coreaudio_utils.c')
  endif
  
@@ -154,7 +164,7 @@ index b15f310..d80fd69 100644
  
  jack_opt = get_option('jack').require(
      get_option('gpl'),
-@@ -1840,7 +1844,8 @@ client_api_version = major + '.' + minor + '.0'
+@@ -1840,7 +1845,8 @@ client_api_version = major + '.' + minor + '.0'
  
  libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
                   include_directories: incdir_public,
