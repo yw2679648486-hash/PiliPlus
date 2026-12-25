@@ -12,7 +12,6 @@ import 'package:PiliPlus/main.dart' as app;
 import 'package:PiliPlus/pages/system_player/view.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
-import 'package:PiliPlus/plugin/pl_player/utils/spare_player.dart';
 import 'package:PiliPlus/utils/ios/cpu_usage.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -205,17 +204,17 @@ Future<void> _liveRooms() async {
         .whereType<int>()
         .take(6),
   ];
-  for (var i = 0; i < 20; i++) {
+  for (var i = 0; i < 16; i++) {
     final room = rooms[(i ~/ 3) % rooms.length];
-    // On top of a video page, like the one time the picture was missing: another
-    // video has just been closed there, which makes it load again.
-    final ms = const [200, 600, 1200, 2000][i % 4];
-    final kind = i.isEven ? 'above two pages, $ms ms' : 'above a page, $ms ms';
-    if (i % 5 == 0) SparePlayer.instance.didHaveMemoryPressure();
+    // Like the one time the picture was missing: a video is closed, which makes
+    // the one below load again, and that is left before it plays.
+    final ms = const [1200, 300, 2000, 700, 1200][i % 5];
+    final leaves = i % 4 != 3;
+    final kind = '${leaves ? 'left' : 'above'} a page after $ms ms';
     unawaited(
       PageUtils.toVideoPage(bvid: list[i % 20].bvid, cid: list[i % 20].cid),
     );
-    if (i.isEven) {
+    {
       await _wait(3000);
       final top = list[(i + 1) % 20];
       unawaited(PageUtils.toVideoPage(bvid: top.bvid, cid: top.cid));
@@ -224,6 +223,10 @@ Future<void> _liveRooms() async {
     }
     await _wait(ms);
     e2e('below $_state');
+    if (leaves) {
+      Get.back();
+      await _wait(i.isEven ? 1200 : 2500);
+    }
     e2e('--- $i room $room $kind');
     PageUtils.toLiveRoom(room);
     Player? p;
@@ -247,9 +250,11 @@ Future<void> _liveRooms() async {
     );
     Get.back();
     await _wait(1500);
-    e2e('below again $_state');
-    Get.back();
-    await _wait(1200);
+    if (!leaves) {
+      e2e('below again $_state');
+      Get.back();
+      await _wait(1200);
+    }
   }
   e2e('=== DONE');
 }
