@@ -45,7 +45,7 @@ jobs:
       - name: Build libmpv
         if: steps.mpv.outputs.cache-hit != 'true'
         run: |
-          brew install --quiet meson ninja pkgconf
+          pipx install meson==1.13.1
           bash lib/scripts/mpv_ios/build.sh iphonesimulator mpv-iphonesimulator.tar.gz
 
       - name: Save libmpv
