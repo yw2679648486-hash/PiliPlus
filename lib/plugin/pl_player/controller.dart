@@ -1166,7 +1166,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  bool _redrawToggle = false;
   bool _wasInterpolating = false;
 
   /// Makes mpv render at the size the screen can show: less than that of large
@@ -1217,11 +1216,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final future = controller.setSize(width: size?.width, height: size?.height);
     if (future == null) return;
     await future;
-    // The size is only applied when a frame is rendered. Changing any option of
-    // the video output, here one without effect on iOS, makes mpv redraw.
+    // The size is only applied when a frame is rendered.
     if (!player.state.playing && _videoPlayerController == player) {
-      _redrawToggle = !_redrawToggle;
-      player.setProperty('hidpi-window-scale', _redrawToggle ? 'no' : 'yes');
+      SparePlayer.redraw(player);
     }
   }
 

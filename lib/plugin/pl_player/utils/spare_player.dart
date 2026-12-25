@@ -231,6 +231,17 @@ class SparePlayer with WidgetsBindingObserver {
     return true;
   }
 
+  /// Changing any option of the video output, here one without effect on iOS,
+  /// makes mpv redraw. It has to be a real change: setting the same value, or
+  /// another one and then the first again, may go unnoticed.
+  static void redraw(Player player) {
+    const option = 'hidpi-window-scale';
+    player.setProperty(
+      option,
+      player.getProperty(option) == 'yes' ? 'no' : 'yes',
+    );
+  }
+
   static Future<bool> _shrink(Player player, VideoController output) async {
     final done = Completer<bool>();
     void onChanged() {
@@ -246,11 +257,7 @@ class SparePlayer with WidgetsBindingObserver {
     });
     try {
       await output.setSize(width: _idleSize, height: _idleSize);
-      // Changing any option of the video output, here one without effect on
-      // iOS, makes mpv redraw.
-      player
-        ..setProperty('hidpi-window-scale', 'no')
-        ..setProperty('hidpi-window-scale', 'yes');
+      redraw(player);
       return await done.future;
     } finally {
       timer.cancel();
