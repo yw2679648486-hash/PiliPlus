@@ -12,6 +12,7 @@ on:
 jobs:
   mpv:
     name: mpv ${{ matrix.sdk }}
+    if: ${{ !startsWith(inputs.runner, 'ubuntu') }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     strategy:
@@ -40,3 +41,24 @@ jobs:
             ${{ runner.temp }}/mpv/logs
             ${{ runner.temp }}/mpv/src/*/build/meson-logs/meson-log.txt
             ${{ runner.temp }}/mpv/src/ffmpeg/ffbuild/config.log
+
+  linux:
+    if: ${{ startsWith(inputs.runner, 'ubuntu') }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq ninja-build pkgconf zlib1g-dev clang llvm cmake >/dev/null
+          pipx install meson >/dev/null; meson --version; clang --version | head -1
+      - run: WORK=$RUNNER_TEMP/mpv bash tool_check/linux.sh lib/scripts/mpv_ios/build.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux
+          path: |
+            ${{ runner.temp }}/mpv/logs
+            ${{ runner.temp }}/mpv/src/mpv/build/config.h
+            ${{ runner.temp }}/mpv/src/ffmpeg/config*.h
+            ${{ runner.temp }}/mpv/src/ffmpeg/ffbuild/config.log
+            ${{ runner.temp }}/mpv/src/mpv/build/meson-logs/meson-log.txt
