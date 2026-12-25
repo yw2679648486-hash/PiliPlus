@@ -31,4 +31,33 @@ void main() {
     await tester.pumpWidget(app(enabled: true, count: 0));
     expect(SkeletonClock.instance.isRunning, isFalse);
   });
+
+  testWidgets('can be covered by another page while in a list', (tester) async {
+    Widget page(bool isVisible) => MaterialApp(
+      home: TickerMode(
+        enabled: isVisible,
+        child: CustomScrollView(
+          slivers: [
+            SliverList.builder(
+              itemCount: 3,
+              addAutomaticKeepAlives: false,
+              addRepaintBoundaries: false,
+              addSemanticIndexes: false,
+              itemBuilder: (context, index) => const Skeleton(
+                child: SizedBox(height: 20, width: 20),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    for (final isVisible in [true, false, true, false]) {
+      await tester.pumpWidget(page(isVisible));
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Skeleton), findsNWidgets(3));
+      expect(SkeletonClock.instance.isRunning, isVisible);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(SkeletonClock.instance.isRunning, isFalse);
+  });
 }
