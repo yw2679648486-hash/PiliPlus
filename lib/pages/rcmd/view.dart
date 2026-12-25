@@ -41,6 +41,8 @@ class _RcmdPageState extends State<RcmdPage>
         child: CustomScrollView(
           controller: controller.scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
+          // Covers take a moment to load.
+          scrollCacheExtent: const .viewport(0.8),
           slivers: [
             SliverPadding(
               padding: const .only(top: Style.cardSpace),
