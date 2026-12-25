@@ -129,7 +129,7 @@ class SparePlayer with WidgetsBindingObserver {
 
   static final instance = SparePlayer._();
 
-  /// The reset below was only tested with the video output of iOS.
+  /// The reset below relies on how the video output of iOS works.
   static final _isSupported = Platform.isIOS;
 
   late final _holder = SpareHolder<PlayerConfig, PlayerWithOutput>(
