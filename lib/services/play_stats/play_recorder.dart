@@ -30,6 +30,10 @@ class PlayRecorder with WidgetsBindingObserver {
   final _cpu = CpuMeter();
   Map<String, Object> Function()? _describe;
 
+  /// Closing a stream somewhere in the middle causes errors that mean nothing.
+  static const _closing = Duration(milliseconds: 1500);
+  Stopwatch? _sinceSwitch;
+
   /// [describe] tells about settings that matter for the device.
   void begin(
     PlayKind kind, {
@@ -57,6 +61,20 @@ class PlayRecorder with WidgetsBindingObserver {
     ]);
   }
 
+  /// Another player has taken over with [urls], and the last one is closed.
+  void onSwitched(Iterable<String?> urls) {
+    _sinceSwitch = Stopwatch()..start();
+    setSource(urls);
+  }
+
+  bool _isFromClosing(String prefix) {
+    final watch = _sinceSwitch;
+    if (watch == null || !prefix.startsWith('ffmpeg')) return false;
+    if (watch.elapsed < _closing) return true;
+    _sinceSwitch = null;
+    return false;
+  }
+
   void attach(NativePlayer player) {
     detach();
     _player = player;
@@ -77,6 +95,8 @@ class PlayRecorder with WidgetsBindingObserver {
         ),
       ),
       stream.log.listen((log) {
+        // All players tell about ffmpeg in the same place.
+        if (_isFromClosing(log.prefix)) return;
         session.onLog(log.prefix, log.text, () => _buffered(player));
       }),
       if (session.startupMs == null)

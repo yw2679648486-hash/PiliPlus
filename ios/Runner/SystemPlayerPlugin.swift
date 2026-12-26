@@ -115,7 +115,9 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
       player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
     }
     if position > 0 {
-      player.seek(to: Self.time(position))
+      // It would start at the segment's beginning otherwise, seconds before.
+      player.seek(
+        to: Self.time(position), toleranceBefore: .zero, toleranceAfter: .zero)
     }
     self.player = player
     view?.playerLayer.player = player

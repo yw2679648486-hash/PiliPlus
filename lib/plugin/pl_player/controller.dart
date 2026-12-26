@@ -897,7 +897,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final watch = Stopwatch()..start();
     final result = await _tryHandOver(source, autoplay, onTakeOver);
     if (result == .done) {
-      _recorder.setSource([source.videoSource, source.audioSource]);
+      _recorder.onSwitched([source.videoSource, source.audioSource]);
     }
     if (result != .cancelled) {
       _recorder.session?.onEvent(
