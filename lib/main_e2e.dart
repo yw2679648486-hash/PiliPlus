@@ -319,7 +319,12 @@ Future<void> _systemOnly() async {
   _logErrors();
   await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
   await GStorage.setting.put(SettingBoxKey.continuePlayInBackground, true);
-  final hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  var hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  for (var i = 0; i < 20 && hot is! Success; i++) {
+    e2e('no list yet: $hot');
+    await _wait(3000);
+    hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  }
   final list = ((hot as Success).response as List)
       .where((e) => (e.duration as int) > 200 && e.redirectUrl == null)
       .toList();
