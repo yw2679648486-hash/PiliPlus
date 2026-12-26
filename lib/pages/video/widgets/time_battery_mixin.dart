@@ -39,7 +39,7 @@ mixin ToolbarAnimMixin<T extends StatefulWidget> on TimeBatteryMixin<T> {
     _getBatteryLevelIfNeeded();
     _provider
       ?..startIfNeeded()
-      ..muted = !visible;
+      ..isHidden = !visible;
 
     if (visible) {
       _startClockTimer();

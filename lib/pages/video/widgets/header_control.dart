@@ -734,6 +734,9 @@ class HeaderControlState extends State<HeaderControl>
       '视频帧率：${player.getProperty('container-fps')}',
       '丢帧：解码 ${player.getProperty('decoder-frame-drop-count')}，'
           '输出 ${player.getProperty('frame-drop-count')}',
+      if (controller?.missingVideoDetector.restarts case final restarts?
+          when restarts > 0)
+        '画面没出来，已自动重开 $restarts 次',
       '弹幕帧率上限：${LimitedTicker.maxFps == 0 ? '跟随屏幕' : LimitedTicker.maxFps}',
       if (Platform.isIOS)
         '温度：${IOSDeviceState.thermal.desc}，'

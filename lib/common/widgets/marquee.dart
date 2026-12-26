@@ -482,10 +482,16 @@ class ContextSingleTicker implements TickerProvider {
   void updateTicker() {
     if (_tickerModeNotifier != null && _ticker != null) {
       final TickerModeData values = _tickerModeNotifier!.value;
-      _ticker!.muted = !values.enabled;
+      _ticker!.muted = _isHidden || !values.enabled;
       _ticker!.forceFrames = values.forceFrames;
     }
   }
 
-  set muted(bool value) => _ticker?.muted = value;
+  bool _isHidden = false;
+
+  /// While it can't be seen, though its [TickerMode] is enabled.
+  set isHidden(bool value) {
+    _isHidden = value;
+    updateTicker();
+  }
 }
