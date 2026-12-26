@@ -39,7 +39,7 @@ void main() {
   };
   app.main();
   unawaited(
-    _liveRooms().catchError((Object e, StackTrace s) {
+    _all().catchError((Object e, StackTrace s) {
       e2e('CRASH $e $s'.replaceAll('\n', ' '));
       e2e('=== DONE');
     }),
@@ -103,7 +103,122 @@ String _systemState(SystemPlayerPageState s) {
 
 Future<void> _open(dynamic item) async {
   PageUtils.toVideoPage(bvid: item.bvid, cid: item.cid, progress: 1000);
-  await _wait(5000);
+  await _wait(4000);
+  await _until(() => _isShown);
+  await _wait(1500);
+}
+
+/// Machines of Intel are slow.
+Future<bool> _until(bool Function() test, [int seconds = 40]) async {
+  final watch = Stopwatch()..start();
+  while (!test()) {
+    if (watch.elapsed.inSeconds >= seconds) return false;
+    await _wait(100);
+  }
+  return true;
+}
+
+bool get _isShown {
+  final p = PlPlayerController.instance?.videoPlayerController;
+  return p != null &&
+      p.state.playing &&
+      p.state.position.inMilliseconds > 800 &&
+      (p.state.videoParams.dw ?? 0) > 0;
+}
+
+int _frames = 0;
+
+/// How often the interface is built and drawn again, the video not included.
+Future<void> _countFrames(String title) async {
+  await _wait(1500);
+  final before = _frames;
+  final watch = Stopwatch()..start();
+  await _wait(6000);
+  e2e(
+    'FRAMES $title: '
+    '${((_frames - before) * 1000 / watch.elapsedMilliseconds).toStringAsFixed(1)}/s '
+    'cpu=${(await measureCpuUsage(const Duration(seconds: 2)))?.round()}%',
+  );
+}
+
+/// Takes the picture away, like a failure of mpv would.
+Future<void> _breakPicture(String title) async {
+  final pl = PlPlayerController.instance!;
+  final p = pl.videoPlayerController!;
+  final watch = Stopwatch()..start();
+  p.setProperty('vid', 'no');
+  await _wait(300);
+  final broken = p.getProperty('vid');
+  final isBack = await _until(
+    () => p.getProperty('vid') != 'no' && (p.state.videoParams.dw ?? 0) > 0,
+    15,
+  );
+  e2e(
+    'BROKEN $title vid=$broken, ${isBack ? 'back' : 'NOT BACK'} after '
+    '${watch.elapsedMilliseconds} ms, '
+    'restarts=${pl.missingVideoDetector.restarts} $_state',
+  );
+}
+
+Future<void> _all() async {
+  WidgetsBinding.instance.addPersistentFrameCallback((_) => _frames++);
+  await _wait(3000);
+  _logErrors();
+  await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
+  final hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  final list = (hot as Success).response as List;
+
+  e2e('=== FRAMES');
+  await _open(list[12]);
+  final pl = PlPlayerController.instance!;
+  e2e(_state);
+  await _breakPicture('video');
+  final hadDanmaku = pl.enableShowDanmaku.value;
+  pl.controls = false;
+  pl.enableShowDanmaku.value = false;
+  await _wait(12000);
+  await _countFrames('video, controls hidden, no danmaku');
+  pl.controls = true;
+  await _countFrames('video, controls shown, no danmaku');
+  pl.controls = false;
+  pl.enableShowDanmaku.value = hadDanmaku;
+  await _wait(3000);
+  await _countFrames('video, danmaku $hadDanmaku');
+  await pl.pause();
+  await _countFrames('video paused');
+  Get.back();
+  await _wait(1500);
+
+  final live = await LiveHttp.liveFeedIndex(pn: 1);
+  final rooms =
+      ((live as Success).response.cardList as List?)
+          ?.map((e) => e.cardData?.smallCardV1?.roomid)
+          .whereType<int>()
+          .take(5)
+          .toList() ??
+      [];
+  for (final (i, room) in rooms.indexed) {
+    PageUtils.toLiveRoom(room);
+    await _wait(2000);
+    final isShown = await _until(() => _isShown);
+    e2e('room $room ${isShown ? '' : 'NO PICTURE '}$_state');
+    if (i < 3 && isShown) {
+      final pl = PlPlayerController.instance!;
+      if (i == 0) await _breakPicture('live');
+      final hadDanmaku = pl.enableShowLiveDanmaku.value;
+      pl.enableShowLiveDanmaku.value = false;
+      pl.controls = false;
+      await _wait(3000);
+      await _countFrames('live, controls hidden, no danmaku');
+      pl.controls = true;
+      await _countFrames('live, controls shown, no danmaku');
+      pl.controls = false;
+      pl.enableShowLiveDanmaku.value = hadDanmaku;
+    }
+    Get.back();
+    await _wait(1500);
+  }
+  await _run();
 }
 
 int? _lastHandle;
@@ -127,7 +242,7 @@ Future<void> _video(
   );
   int? address, player, size, playing;
   final rects = <String>[];
-  while (watch.elapsedMilliseconds < 15000) {
+  while (watch.elapsedMilliseconds < 45000) {
     await _wait(10);
     final ms = watch.elapsedMilliseconds;
     final pl = PlPlayerController.instance;
@@ -194,6 +309,10 @@ int _errors = 0;
 void _logErrors() {
   final old = FlutterError.onError;
   FlutterError.onError = (details) {
+    // An assertion of debug builds only.
+    if (details.exceptionAsString().contains('semantics.parentDataDirty')) {
+      return;
+    }
     if (++_errors <= 12) {
       final stack = details.stack
           .toString()
@@ -211,6 +330,7 @@ void _logErrors() {
 }
 
 /// Joins live rooms again and again, to see whether the picture is ever missing.
+// ignore: unused_element
 Future<void> _liveRooms() async {
   await _wait(4000);
   _logErrors();
@@ -289,7 +409,6 @@ Future<void> _liveRooms() async {
   e2e('=== DONE');
 }
 
-// ignore: unused_element
 Future<void> _run() async {
   await _wait(4000);
   await GStorage.setting.put(SettingBoxKey.audioNormalization, '2');
@@ -333,7 +452,9 @@ Future<void> _run() async {
     for (final room in rooms ?? const <int>[]) {
       e2e('room $room');
       PageUtils.toLiveRoom(room);
-      await _wait(6000);
+      await _wait(3000);
+      await _until(() => _isShown);
+      await _wait(2000);
       final p = PlPlayerController.instance?.videoPlayerController;
       e2e('$_state ${p == null ? '' : await _kernel(p)}');
       Get.back();
@@ -362,7 +483,12 @@ Future<void> _run() async {
   unawaited(
     VideoDetailController.e2e!.openSystemPlayer(Get.context!, 'test'),
   );
-  await _wait(8000);
+  await _wait(5000);
+  await _until(() {
+    final v = _findSystemPage()?.player.state.value;
+    return v != null && v.isReady && v.isPlaying;
+  });
+  await _wait(3000);
   final s = _findSystemPage();
   if (s == null) {
     e2e('no page');
