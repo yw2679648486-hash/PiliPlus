@@ -91,10 +91,13 @@ jobs:
         run: flutter build ios --simulator --debug -t lib/main_e2e.dart --dart-define-from-file=pili_release.json --no-pub
 
       - name: Run
-        timeout-minutes: 30
+        timeout-minutes: 38
         run: |
           set +e
-          lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          lim() { perl -e 'my $t = shift; my $p = fork; if (!$p) { exec @ARGV } $SIG{ALRM} = sub { kill 9, $p; print "TIMEOUT @ARGV\n"; exit 1 }; alarm $t; waitpid $p, 0' "$@"; }
+          state() {
+            { date; uptime; vm_stat | head -8; sysctl vm.swapusage; ps -Ao pid,state,%cpu,rss,etime,comm | sort -k3 -rn | head -25; } >> out/state.txt 2>&1
+          }
           xcrun simctl list runtimes
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']][-1])")
           xcrun simctl boot $id; xcrun simctl bootstatus $id
@@ -103,7 +106,7 @@ jobs:
           mkdir -p out
           d=$(xcrun simctl get_app_container $id $b data)
           (xcrun simctl launch --console-pty $id $b > out/log.txt 2>&1 &)
-          left=0
+          left=0; same=0; size=0
           for i in $(seq 1 1300); do
             sleep 1
             find $d -name e2e.txt -exec cp {} out/e2e.txt \; 2>/dev/null || true
@@ -116,6 +119,16 @@ jobs:
               lim 40 xcrun simctl io $id screenshot --type=jpeg out/$(printf %03d $i).jpg >/dev/null 2>&1
             fi
             grep -qs '=== DONE\|no list' out/e2e.txt && break
+            [ $((i % 60)) = 0 ] && state
+            now=$(wc -c < out/e2e.txt 2>/dev/null || echo 0)
+            if [ "$now" = "$size" ]; then same=$((same + 1)); else same=0; size=$now; fi
+            if [ $same = 110 ]; then
+              echo "$(date +%T) NO PROGRESS"; state
+              for p in $(pgrep -x Runner); do lim 60 sample $p 4 -mayDie -file out/sample_$p.txt; done
+              lim 60 xcrun simctl io $id screenshot --type=jpeg out/stuck.jpg
+              lim 60 sample SpringBoard 3 -mayDie -file out/sample_springboard.txt
+            fi
+            [ $same -gt 220 ] && break
           done
           find $d -name 'mpv*.log' -exec cp {} out/ \;
           cat out/background.txt || true
