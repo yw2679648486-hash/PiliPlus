@@ -739,8 +739,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   void _checkVideoTrack(NativePlayer player) {
     if (missingVideoDetector.onSecond(
       isExpected:
-          // Always known while there is a picture.
-          (player.state.videoParams.dw ?? 0) == 0 &&
           // The first ones are "auto" and "no".
           player.state.tracks.video.length > 2 &&
           player.state.playing &&
