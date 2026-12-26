@@ -39,12 +39,10 @@ void main() {
     final old = SystemPlayer(), player = SystemPlayer();
     final id = last + 2;
 
+    await send({'id': id - 1, 'ready': true});
     await send({'id': id - 1, 'position': 500});
     expect(old.position.value, Duration.zero);
     expect(player.position.value, Duration.zero);
-
-    await send({'id': id, 'position': 1500});
-    expect(player.position.value, const Duration(milliseconds: 1500));
 
     await send({
       'id': id,
@@ -58,6 +56,9 @@ void main() {
     expect(player.state.value.isReady, isTrue);
     expect(player.state.value.width, 1920);
     expect(player.state.value.duration, const Duration(minutes: 1));
+
+    await send({'id': id, 'position': 1500});
+    expect(player.position.value, const Duration(milliseconds: 1500));
 
     old.dispose();
     await send({'id': id, 'position': 2000});
@@ -103,10 +104,31 @@ void main() {
           indexEnd: 20,
         ),
         audio: null,
+        position: const Duration(minutes: 5),
       );
       expect(player.state.value.error, contains('403'));
       expect(calls, isEmpty);
+      // The other player goes on from there.
+      expect(player.position.value, const Duration(minutes: 5));
     }, _RealHttp());
+  });
+
+  test('keeps the start until it is ready', () async {
+    final id = await idOf(SystemPlayer()) + 1;
+    final player = SystemPlayer();
+    addTearDown(player.dispose);
+    player.position.value = const Duration(minutes: 5);
+    await send({'id': id, 'position': 0});
+    expect(player.position.value, const Duration(minutes: 5));
+
+    await send({'id': id, 'ready': true});
+    await send({'id': id, 'position': 300100});
+    expect(player.position.value, const Duration(milliseconds: 300100));
+
+    // Broke off.
+    await send({'id': id, 'ready': false, 'error': 'x'});
+    await send({'id': id, 'position': 0});
+    expect(player.position.value, const Duration(milliseconds: 300100));
   });
 }
 
