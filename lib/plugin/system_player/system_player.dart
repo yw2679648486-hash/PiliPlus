@@ -64,6 +64,8 @@ class SystemPlayer {
     Duration position = Duration.zero,
   }) async {
     final (userAgent, referer) = playerHeaders(false);
+    // Whoever leaves before it plays, or because it can't, goes on from here.
+    this.position.value = position;
     try {
       final server = await HlsServer.start(
         video: video,
@@ -75,7 +77,6 @@ class SystemPlayer {
         return;
       }
       _server = server;
-      this.position.value = position;
       await _channel.invokeMethod('open', {
         'id': _id,
         'url': server.url,
@@ -121,7 +122,8 @@ class SystemPlayer {
   void _onEvent(Map event) {
     if (event['id'] != _id || _isDisposed) return;
     if (event['position'] case final int ms) {
-      position.value = Duration(milliseconds: ms);
+      // It is 0 until then, wherever it is going to start.
+      if (state.value.isReady) position.value = Duration(milliseconds: ms);
       return;
     }
     final old = state.value;
