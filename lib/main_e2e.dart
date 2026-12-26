@@ -355,14 +355,15 @@ Future<void> _systemOnly() async {
     final isPlaying = await _until(() {
       final v = _findSystemPage()?.player.state.value;
       if (v != null) page ??= watch.elapsedMilliseconds;
-      return v != null && v.isReady && v.isPlaying;
+      // Round 1 leaves before it plays.
+      return v != null && (i == 1 || v.isReady && v.isPlaying);
     });
     e2e('SYSTEM $i page=$page ms playing=$isPlaying ${watch.elapsedMilliseconds} ms');
-    await _wait(4000);
+    await _wait(i == 1 ? 300 : 4000);
     final s = _findSystemPage();
     if (s != null) {
       e2e(_systemState(s));
-      if (i == 1) await _away('system', () => _systemState(s));
+      if (i == 3) await _away('system', () => _systemState(s));
       final didPop = await Navigator.of(s.context).maybePop();
       await _wait(3000);
       e2e('SYSTEM $i back pop=$didPop $_state');
