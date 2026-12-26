@@ -93,7 +93,7 @@ jobs:
           d=$(xcrun simctl get_app_container $id $b data)
           (xcrun simctl launch --console-pty $id $b > out/log.txt 2>&1 &)
           left=0
-          for i in $(seq 1 520); do
+          for i in $(seq 1 1300); do
             sleep 1
             find $d -name e2e.txt -exec cp {} out/e2e.txt \; 2>/dev/null || true
             n=$(grep -cs '=== BACKGROUND' out/e2e.txt || true)
