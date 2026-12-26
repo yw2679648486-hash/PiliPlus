@@ -91,7 +91,7 @@ jobs:
         run: flutter build ios --simulator --debug -t lib/main_e2e.dart --dart-define-from-file=pili_release.json --no-pub
 
       - name: Run
-        timeout-minutes: 38
+        timeout-minutes: 45
         run: |
           set +e
           lim() { perl -e 'my $t = shift; my $p = fork; if (!$p) { exec @ARGV } $SIG{ALRM} = sub { kill 9, $p; print "TIMEOUT @ARGV\n"; exit 1 }; alarm $t; waitpid $p, 0' "$@"; }
@@ -99,8 +99,14 @@ jobs:
             { date; uptime; vm_stat | head -8; sysctl vm.swapusage; ps -Ao pid,state,%cpu,rss,etime,comm | sort -k3 -rn | head -25; } >> out/state.txt 2>&1
           }
           xcrun simctl list runtimes
-          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']][-1])")
-          xcrun simctl boot $id; xcrun simctl bootstatus $id
+          sudo mdutil -a -i off
+          # The smallest one is the least work.
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];l=[x for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']];s=[x for x in l if ' SE' in x['name'] or x['name'].endswith('e')];x=(s or l)[-1];print(x['name'],file=sys.stderr);print(x['udid'])")
+          xcrun simctl boot $id; xcrun simctl bootstatus $id > /dev/null
+          for i in $(seq 1 36); do
+            l=$(sysctl -n vm.loadavg | awk '{print int($2)}'); echo "$(date +%T) load $l"
+            [ $l -lt 12 ] && break; sleep 10
+          done
           xcrun simctl install $id build/ios/iphonesimulator/Runner.app
           b=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' build/ios/iphonesimulator/Runner.app/Info.plist)
           mkdir -p out
@@ -133,6 +139,7 @@ jobs:
           find $d -name 'mpv*.log' -exec cp {} out/ \;
           cat out/background.txt || true
           cut -c1-400 out/e2e.txt || tail -c 6000 out/log.txt
+          grep -q '=== DONE' out/e2e.txt
 
       - uses: actions/upload-artifact@v7
         if: always()
