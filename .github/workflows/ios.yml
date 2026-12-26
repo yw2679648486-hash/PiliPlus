@@ -72,6 +72,15 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 iOS
 
+      # Two checks of debug builds only. If they fail, Flutter doesn't dispose
+      # what was removed in that frame, which never happens in a release.
+      - name: Behave like a release
+        run: |
+          f=$(dirname $(dirname $(which flutter)))/packages/flutter/lib/src/rendering/object.dart
+          sed -i '' -e 's/assert(!semantics\.parentDataDirty);/if (semantics.parentDataDirty) debugFailedChecks++;/' -e 's/^    assert(node\.built);/    if (!node.built) debugFailedChecks++;/' $f
+          echo 'int debugFailedChecks = 0;' >> $f
+          grep -c debugFailedChecks $f | grep -qx 3
+
       - name: Use libmpv
         run: bash lib/scripts/mpv_ios/install.sh mpv-iphonesimulator.tar.gz
 

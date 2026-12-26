@@ -19,7 +19,8 @@ import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/rendering.dart' show debugOnProfilePaint;
+// ignore: undefined_shown_name
+import 'package:flutter/rendering.dart' show debugOnProfilePaint, debugFailedChecks;
 import 'package:flutter/scheduler.dart' show debugPrintScheduleFrameStacks;
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
@@ -188,7 +189,8 @@ Future<void> _findCulprits(String title) async {
     }
   }
   _stack.clear();
-  e2e('WHO $title: ${_frames - frames} frames in 3 s');
+  // ignore: undefined_identifier
+  e2e('WHO $title: ${_frames - frames} frames in 3 s, checks $debugFailedChecks');
   for (final (name, map) in [
     ('built', built),
     ('painted', painted),
@@ -205,7 +207,7 @@ Future<void> _findCulprits(String title) async {
 final _stack = <String>[];
 
 Future<void> _countFrames(String title) async {
-  await _wait(1500);
+  await _wait(3000);
   await _findCulprits(title);
   final before = _frames;
   final watch = Stopwatch()..start();
@@ -309,7 +311,7 @@ Future<void> _all() async {
   e2e('=== DONE');
 }
 
-const _isFull = false;
+const _isFull = true;
 
 int? _lastHandle;
 
@@ -399,10 +401,6 @@ int _errors = 0;
 void _logErrors() {
   final old = FlutterError.onError;
   FlutterError.onError = (details) {
-    // An assertion of debug builds only.
-    if (details.exceptionAsString().contains('semantics.parentDataDirty')) {
-      return;
-    }
     if (++_errors <= 12) {
       final stack = details.stack
           .toString()
