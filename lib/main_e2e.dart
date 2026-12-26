@@ -47,7 +47,7 @@ void main() {
   };
   app.main();
   unawaited(
-    _switches().catchError((Object e, StackTrace s) {
+    _renewal().catchError((Object e, StackTrace s) {
       e2e('CRASH $e $s'.replaceAll('\n', ' '));
       e2e('=== DONE');
     }),
@@ -602,6 +602,82 @@ Future<void> _switches() async {
   } else {
     e2e('NO PAGE $_short');
   }
+  e2e('=== DONE');
+}
+
+/// Only what was changed last.
+Future<void> _renewal() async {
+  await _wait(4000);
+  _logErrors();
+  await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
+  var hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  for (var i = 0; i < 20 && hot is! Success; i++) {
+    await _wait(3000);
+    hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  }
+  final list = ((hot as Success).response as List)
+      .where((e) => (e.duration as int) > 300 && e.redirectUrl == null)
+      .toList();
+  await GStorage.setting.put(SettingBoxKey.preferSystemPlayer, true);
+  await _open(list[0]);
+  final pl = PlPlayerController.instance!;
+  await pl.seekTo(const Duration(milliseconds: 123400));
+  await _wait(3000);
+  await _until(() => _isShown);
+  e2e('before $_short');
+  unawaited(pl.triggerFullScreen());
+  bool isPlaying() {
+    final v = _findSystemPage()?.player.state.value;
+    return v != null && v.isReady && v.isPlaying && !v.isBuffering;
+  }
+
+  await _until(isPlaying);
+  await _wait(1000);
+  final s = _findSystemPage()!;
+  e2e('system ${_systemState(s)}');
+  for (final seconds in [203, 151]) {
+    await s.player.seek(Duration(seconds: seconds));
+    await _wait(4000);
+    final position = s.player.position.value;
+    e2e('at ${_systemState(s)}');
+    unawaited(
+      s.player.open(
+        video: const DashTrack(
+          url: 'https://upos-sz-mirrorcosov.bilivideo.com/none.m4s',
+          codecs: 'avc1.640032',
+          bandwidth: 1,
+          initEnd: 10,
+          indexEnd: 20,
+        ),
+        audio: null,
+        position: position,
+      ),
+    );
+    await _until(() => !isPlaying());
+    final isBack = await _until(isPlaying);
+    e2e('renewed=$isBack from ${position.inMilliseconds} ${_systemState(s)}');
+    await _wait(3000);
+    e2e('3 s later ${_systemState(s)}');
+  }
+  await Navigator.of(s.context).maybePop();
+  await _wait(4000);
+  e2e('back $_short');
+  Get.until((route) => route.isFirst);
+  await _wait(2000);
+  final live = await LiveHttp.liveFeedIndex(pn: 1);
+  final room = ((live as Success).response.cardList as List)
+      .map((e) => e.cardData?.smallCardV1?.roomid)
+      .whereType<int>()
+      .first;
+  PageUtils.toLiveRoom(room);
+  await _wait(2000);
+  await _until(() => _isShown);
+  await _wait(8000);
+  await _switch('live', PlPlayerController.instance!.refreshPlayer);
+  await _wait(8000);
+  Get.back();
+  await _wait(1500);
+  await _logStats();
   e2e('=== DONE');
 }
 
