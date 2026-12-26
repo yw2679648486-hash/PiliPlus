@@ -14,6 +14,7 @@ class SystemPlayerState {
     this.isPlaying = false,
     this.isBuffering = true,
     this.isEnded = false,
+    this.isInPip = false,
     this.duration = Duration.zero,
     this.width = 0,
     this.height = 0,
@@ -26,6 +27,7 @@ class SystemPlayerState {
   final bool isPlaying;
   final bool isBuffering;
   final bool isEnded;
+  final bool isInPip;
   final Duration duration;
   final int width;
   final int height;
@@ -51,6 +53,7 @@ class SystemPlayer {
 
   final int _id;
   HlsServer? _server;
+  int _request = 0;
   bool _isDisposed = false;
 
   final state = ValueNotifier(const SystemPlayerState());
@@ -58,34 +61,44 @@ class SystemPlayer {
   /// Changes about 10 times a second.
   final position = ValueNotifier(Duration.zero);
 
+  /// Whatever was opened before is closed.
   Future<void> open({
     required DashTrack video,
     required DashTrack? audio,
     Duration position = Duration.zero,
+    double rate = 1,
+    bool autoPip = false,
   }) async {
     final (userAgent, referer) = playerHeaders(false);
     // Whoever leaves before it plays, or because it can't, goes on from here.
     this.position.value = position;
+    state.value = SystemPlayerState(isInPip: state.value.isInPip);
+    final request = ++_request;
     try {
       final server = await HlsServer.start(
         video: video,
         audio: audio,
         read: (url, length) => _readStart(url, length, userAgent, referer),
       );
-      if (_isDisposed) {
+      if (_isDisposed || request != _request) {
         server.close().ignore();
         return;
       }
+      _server?.close().ignore();
       _server = server;
       await _channel.invokeMethod('open', {
         'id': _id,
         'url': server.url,
         'headers': {'User-Agent': userAgent, 'Referer': ?referer},
         'position': position.inMilliseconds,
+        'autoPip': autoPip,
       });
+      if (rate != 1) await setRate(rate);
       await play();
     } catch (e) {
-      if (!_isDisposed) state.value = SystemPlayerState(error: '$e');
+      if (!_isDisposed && request == _request) {
+        state.value = SystemPlayerState(error: '$e');
+      }
     }
   }
 
@@ -138,6 +151,7 @@ class SystemPlayer {
         final int ms => Duration(milliseconds: ms),
         _ => old.duration,
       },
+      isInPip: event['pip'] as bool? ?? old.isInPip,
       width: event['width'] as int? ?? old.width,
       height: event['height'] as int? ?? old.height,
       error: event['error'] as String? ?? old.error,
@@ -161,6 +175,9 @@ class SystemPlayer {
     this.position.value = position;
     return _invoke('seek', {'position': position.inMilliseconds});
   }
+
+  /// Shows it in a small window above other apps, or not any more.
+  Future<void> togglePip() => _invoke('pip');
 
   /// What the system tells about playback.
   Future<Map?> info() async =>

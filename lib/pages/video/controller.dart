@@ -50,6 +50,8 @@ import 'package:PiliPlus/pages/video/play_url_prefetch.dart';
 import 'package:PiliPlus/pages/video/post_panel/view.dart';
 import 'package:PiliPlus/pages/video/send_danmaku/view.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/plugin/pl_player/models/data_status.dart';
+import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
@@ -885,17 +887,17 @@ class VideoDetailController extends GetxController
         _line = line;
         videoUrl = line.url;
         _lineSwitches++;
-        SmartDialog.showToast('缓冲较慢，已换到 ${CDNService.describe(line.url)}');
+        _showLineHint('缓冲较慢，已换到 ${CDNService.describe(line.url)}');
         return _reopen(position);
       }
       if (line == null && problem != .interrupted && !_toldSlowNetwork) {
         _toldSlowNetwork = true;
-        SmartDialog.showToast('各线路都较慢，可尝试降低画质');
+        _showLineHint('各线路都较慢，可尝试降低画质');
       }
     }
     if (problem == .stuck && _reconnects < _maxReconnects) {
       _reconnects++;
-      SmartDialog.showToast('加载中断，正在重新连接');
+      _showLineHint('加载中断，正在重新连接');
       return _reopen(position);
     }
     return false;
@@ -914,7 +916,7 @@ class VideoDetailController extends GetxController
     if (isOk) {
       if (old != videoUrl) {
         _lineSwitches++;
-        SmartDialog.showToast('线路打不开，已换到 ${CDNService.describe(videoUrl!)}');
+        _showLineHint('线路打不开，已换到 ${CDNService.describe(videoUrl!)}');
       }
       return _reopen(position);
     }
@@ -927,6 +929,10 @@ class VideoDetailController extends GetxController
       return true;
     }
     return false;
+  }
+
+  static void _showLineHint(String text) {
+    if (Pref.showLineHints) SmartDialog.showToast(text);
   }
 
   Future<bool> _reopen(Duration position) async {
@@ -985,8 +991,67 @@ class VideoDetailController extends GetxController
     return (video: video, audio: audio);
   }
 
+  /// The same as [systemPlayerSource] with other addresses, after those didn't
+  /// work any more.
+  Future<SystemPlayerSource?> _renewSystemPlayerSource() async {
+    final cid = this.cid.value;
+    final old = videoUrl;
+    final deadline = VideoUtils.getPlayUrlDeadline([videoUrl, audioUrl]);
+    if (deadline == null ||
+        DateTime.now().isBefore(
+          deadline.subtract(const Duration(seconds: 30)),
+        )) {
+      _slowLines.addAll([?_line?.key, ?_audioLine?.key]);
+      final isOk = await _findLines(_currentAudio, verify: true);
+      if (isClosed || cid != this.cid.value) return null;
+      if (isOk == true && videoUrl != old) return systemPlayerSource;
+    }
+    final quality = currentVideoQa.value;
+    if (quality == null) return null;
+    final result = await _getVideoUrl(quality.code);
+    if (isClosed || cid != this.cid.value) return null;
+    if (result case Success(:final response) when (response.dash != null)) {
+      data = response;
+      firstVideo = findVideoByQa(quality.code, setCodecs: true);
+      _slowLines.clear();
+      if (await _chooseLine(_currentAudio)) return systemPlayerSource;
+    }
+    return null;
+  }
+
+  bool _isSystemPlayerOpen = false;
+
+  /// Whether the player of the system is used for it. It does nothing but
+  /// playing, whatever needs more stays here.
+  bool _onFullScreen() {
+    if (!Platform.isIOS || !Pref.preferSystemPlayer) return false;
+    // Rotating the device calls this as well.
+    if (_isSystemPlayerOpen) return true;
+    final context = Get.context;
+    if (context == null ||
+        !plPlayerController.dataStatus.loaded ||
+        plPlayerController.superResolutionType.value != .disable ||
+        plPlayerController.frameInterpolation.value ||
+        plPlayerController.onlyPlayAudio.value ||
+        vttSubtitlesIndex.value > 0 ||
+        systemPlayerSource == null) {
+      return false;
+    }
+    openSystemPlayer(
+      context,
+      videoPlayerServiceHandler?.mediaItem.value?.title ?? '',
+      isDefault: true,
+    );
+    return true;
+  }
+
   /// Goes on with the player of the system until the user returns.
-  Future<void> openSystemPlayer(BuildContext context, String title) async {
+  Future<void> openSystemPlayer(
+    BuildContext context,
+    String title, {
+    bool isDefault = false,
+  }) async {
+    if (_isSystemPlayerOpen) return;
     final source = systemPlayerSource;
     if (source == null) {
       SmartDialog.showToast('系统播放器放不了这个视频，可以换一种解码格式再试');
@@ -994,19 +1059,27 @@ class VideoDetailController extends GetxController
     }
     final cid = this.cid.value;
     final position = plPlayerController.position.value;
-    await plPlayerController.pause(isInterrupt: true);
-    if (!context.mounted) return;
-    final result = await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<Duration>(
-        builder: (_) => SystemPlayerPage(
-          title: title,
-          cid: cid,
-          source: source,
-          position: Duration(seconds: position),
-          playerController: plPlayerController,
+    _isSystemPlayerOpen = true;
+    final Duration? result;
+    try {
+      await plPlayerController.pause(isInterrupt: true);
+      if (!context.mounted) return;
+      result = await Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute<Duration>(
+          builder: (_) => SystemPlayerPage(
+            title: title,
+            cid: cid,
+            source: source,
+            renew: _renewSystemPlayerSource,
+            position: Duration(seconds: position),
+            playerController: plPlayerController,
+            isDefault: isDefault,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _isSystemPlayerOpen = false;
+    }
     if (isClosed || result == null || cid != this.cid.value) return;
     await plPlayerController.seekTo(result);
     await plPlayerController.play();
@@ -1108,6 +1181,7 @@ class VideoDetailController extends GetxController
       rotate: _rotate,
       onPlayUrlExpired: isFileSource ? null : _onPlayUrlExpired,
       onProblem: isFileSource ? null : _onProblem,
+      onFullScreen: isFileSource ? null : _onFullScreen,
     );
 
     if (isClosed) return;

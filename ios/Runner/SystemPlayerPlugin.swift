@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import Flutter
 import UIKit
 
@@ -24,6 +25,10 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
   private var timeObserver: Any?
   private var observations = [NSKeyValueObservation]()
   private weak var view: SystemPlayerView?
+  private var pip: AVPictureInPictureController?
+  /// Whether leaving the app shows the small window.
+  private var autoPip = false
+  private var isPipActive = false
 
   private init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -47,7 +52,8 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
       open(
         id: id, url: url,
         headers: args["headers"] as? [String: String] ?? [:],
-        position: args["position"] as? Int ?? 0)
+        position: args["position"] as? Int ?? 0,
+        autoPip: args["autoPip"] as? Bool ?? false)
       result(nil)
     case "play":
       play()
@@ -65,6 +71,9 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
         to: Self.time(args?["position"] as? Int ?? 0),
         toleranceBefore: .zero, toleranceAfter: .zero
       ) { _ in DispatchQueue.main.async { result(nil) } }
+    case "pip":
+      togglePip()
+      result(nil)
     case "info":
       result(info)
     case "close":
@@ -79,14 +88,17 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
   fileprivate func attach(_ view: SystemPlayerView) {
     self.view = view
     view.playerLayer.player = player
+    preparePip()
   }
 
   // MARK: Player
 
   private func open(
-    id: Int, url: URL, headers: [String: String], position: Int
+    id: Int, url: URL, headers: [String: String], position: Int, autoPip: Bool
   ) {
-    close()
+    // The small window stays if it is only another address.
+    close(keepsPip: id == self.id)
+    self.autoPip = autoPip
     self.id = id
     rate = 1
     // The key isn't documented, but the servers want to know the page, and
@@ -107,6 +119,7 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
     }
     self.player = player
     view?.playerLayer.player = player
+    preparePip()
 
     observations = [
       item.observe(\.status) { [weak self] _, _ in self?.sendState() },
@@ -140,7 +153,13 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  private func close() {
+  private func close(keepsPip: Bool = false) {
+    if !keepsPip {
+      pip?.stopPictureInPicture()
+      pip?.delegate = nil
+      pip = nil
+      isPipActive = false
+    }
     guard let player = player else { return }
     observations = []
     if let observer = timeObserver { player.removeTimeObserver(observer) }
@@ -152,7 +171,7 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
       self, name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
     player.pause()
     player.replaceCurrentItem(with: nil)
-    view?.playerLayer.player = nil
+    if !keepsPip { view?.playerLayer.player = nil }
     self.player = nil
   }
 
@@ -254,11 +273,35 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
     return info
   }
 
+  // MARK: Picture in Picture
+
+  private func preparePip() {
+    guard let layer = view?.playerLayer, player != nil,
+      AVPictureInPictureController.isPictureInPictureSupported()
+    else { return }
+    if pip == nil || pip?.playerLayer !== layer {
+      pip = AVPictureInPictureController(playerLayer: layer)
+      pip?.delegate = self
+    }
+    if #available(iOS 14.2, *) {
+      pip?.canStartPictureInPictureAutomaticallyFromInline = autoPip
+    }
+  }
+
+  private func togglePip() {
+    guard let pip = pip else { return }
+    if pip.isPictureInPictureActive {
+      pip.stopPictureInPicture()
+    } else {
+      pip.startPictureInPicture()
+    }
+  }
+
   // MARK: Background
 
-  // The sound only goes on without a layer.
+  // The sound only goes on without a layer, unless there is the small window.
   @objc private func didEnterBackground() {
-    view?.playerLayer.player = nil
+    if !isPipActive { view?.playerLayer.player = nil }
   }
 
   @objc private func willEnterForeground() {
@@ -271,6 +314,45 @@ final class SystemPlayerPlugin: NSObject, FlutterPlugin {
 
   private static func milliseconds(_ time: CMTime) -> Int {
     return Int(time.seconds * 1000)
+  }
+}
+
+extension SystemPlayerPlugin: AVPictureInPictureControllerDelegate {
+  func pictureInPictureControllerWillStartPictureInPicture(
+    _ controller: AVPictureInPictureController
+  ) {
+    isPipActive = true
+    send(["pip": true])
+  }
+
+  func pictureInPictureController(
+    _ controller: AVPictureInPictureController,
+    failedToStartPictureInPictureWithError error: Error
+  ) {
+    didStopPip()
+  }
+
+  func pictureInPictureControllerDidStopPictureInPicture(
+    _ controller: AVPictureInPictureController
+  ) {
+    didStopPip()
+  }
+
+  func pictureInPictureController(
+    _ controller: AVPictureInPictureController,
+    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler
+      completionHandler: @escaping (Bool) -> Void
+  ) {
+    // The page is still open.
+    completionHandler(true)
+  }
+
+  private func didStopPip() {
+    isPipActive = false
+    send(["pip": false])
+    if UIApplication.shared.applicationState == .background {
+      view?.playerLayer.player = nil
+    }
   }
 }
 

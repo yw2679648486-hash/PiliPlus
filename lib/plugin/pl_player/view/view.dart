@@ -119,7 +119,7 @@ class PLVideoPlayer extends StatefulWidget {
 
 class _PLVideoPlayerState extends State<PLVideoPlayer>
     with WidgetsBindingObserver, TickerProviderStateMixin {
-  late final VideoController videoController;
+  VideoController get videoController => plPlayerController.videoController!;
   late final toolbarAnimCtr = widget.toolbarAnimCtr;
   late final introController = widget.introController!;
   late final pgcController = introController as PgcIntroController;
@@ -242,8 +242,6 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     if (Platform.isIOS) {
       _transformationController.addListener(_onTransformChanged);
     }
-
-    videoController = plPlayerController.videoController!;
 
     if (PlatformUtils.isMobile) {
       Future.microtask(() {
@@ -1345,6 +1343,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
               ignoring: !plPlayerController.enableDragSubtitle,
               child: Obx(
                 () => SubtitleView(
+                  key: ValueKey(plPlayerController.playerChanges.value),
                   controller: videoController,
                   configuration: plPlayerController.subtitleConfig.value,
                   enableDragSubtitle: plPlayerController.enableDragSubtitle,
@@ -2017,9 +2016,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                 child: FittedBox(
                   fit: videoFit.boxFit,
                   alignment: widget.alignment,
-                  child: simpleVideo(
-                    controller: plPlayerController.videoController!,
-                    aspectRatio: videoFit.aspectRatio,
+                  child: KeyedSubtree(
+                    key: ValueKey(plPlayerController.playerChanges.value),
+                    child: simpleVideo(
+                      controller: videoController,
+                      aspectRatio: videoFit.aspectRatio,
+                    ),
                   ),
                 ),
               );

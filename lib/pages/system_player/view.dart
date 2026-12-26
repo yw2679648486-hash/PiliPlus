@@ -10,16 +10,21 @@ import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/system_player/hls_server.dart';
 import 'package:PiliPlus/plugin/system_player/system_player.dart';
+import 'package:PiliPlus/services/play_stats/play_session.dart';
+import 'package:PiliPlus/services/play_stats/play_stats.dart';
+import 'package:PiliPlus/services/service_locator.dart';
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/ios/cpu_usage.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:material_ui/material_ui.dart';
 
 typedef SystemPlayerSource = ({DashTrack video, DashTrack? audio});
 
-/// Plays the current video with the player of the system instead, to compare
-/// the two. Closes with the position it was left at.
+/// Plays the current video with the player of the system instead. Closes with
+/// the position it was left at.
 class SystemPlayerPage extends StatefulWidget {
   const SystemPlayerPage({
     super.key,
@@ -28,11 +33,19 @@ class SystemPlayerPage extends StatefulWidget {
     required this.source,
     required this.position,
     required this.playerController,
+    this.renew,
+    this.isDefault = false,
   });
 
   final String title;
   final int cid;
   final SystemPlayerSource source;
+
+  /// Finds other addresses if [source] doesn't work any more.
+  final Future<SystemPlayerSource?> Function()? renew;
+
+  /// Not opened to compare the players, but instead of the full screen.
+  final bool isDefault;
   final Duration position;
 
   /// Of the page below, for the danmaku settings.
@@ -59,12 +72,25 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
   int _lastDanmaku = -1;
 
   bool _showControls = true;
-  bool _showInfo = true;
+  late bool _showInfo = !widget.isDefault;
   bool _isLeaving = false;
   Timer? _hideTimer;
   Timer? _infoTimer;
   double? _dragging;
   double _rate = 1;
+
+  static const _maxRenewals = 3;
+
+  /// Loading for that long without going on isn't going to end.
+  static const _maxLoading = Duration(seconds: 10);
+  int _renewals = 0;
+  bool _isRenewing = false;
+  Timer? _loadingTimer;
+
+  PlaySession? _session;
+  final _cpu = CpuMeter();
+  Timer? _statsTimer;
+  int _lastSecond = 0;
 
   @override
   void initState() {
@@ -78,11 +104,18 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
     widget.playerController.addStatusLister(_onOtherPlayer);
     player.position.addListener(_onPosition);
     player.state.addListener(_onState);
-    player.open(
-      video: video,
-      audio: widget.source.audio,
-      position: widget.position,
-    );
+    _open(widget.source, widget.position);
+    _takeRemoteControl();
+    if (Pref.enablePlayStats) {
+      _session = PlaySession(.system)
+        ..media['codec'] = video.codecs.split('.').first
+        ..media['fps'] = video.frameRate ?? 0
+        ..hosts.add(CDNService.shortNameOf(video.url));
+      _cpu.start();
+      _statsTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+        _sample();
+      });
+    }
     _infoTimer = Timer.periodic(const Duration(seconds: 2), (_) => _readInfo());
     _scheduleHide();
   }
@@ -90,6 +123,13 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
   @override
   void dispose() {
     widget.playerController.removeStatusLister(_onOtherPlayer);
+    _releaseRemoteControl();
+    _loadingTimer?.cancel();
+    _statsTimer?.cancel();
+    if (_session case final session?) {
+      session.onPlaying(false);
+      PlayStats.instance.add(session);
+    }
     _hideTimer?.cancel();
     _infoTimer?.cancel();
     _danmaku.dispose();
@@ -104,8 +144,104 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
     }
   }
 
+  void _open(SystemPlayerSource source, Duration position) => player.open(
+    video: source.video,
+    audio: source.audio,
+    position: position,
+    rate: _rate,
+    autoPip: widget.playerController.autoPiP,
+  );
+
+  /// The headset, the lock screen and calls control this one.
+  void _takeRemoteControl() {
+    videoPlayerServiceHandler
+      ?..isPlaying = (() => player.state.value.isPlaying)
+      ..onPlay = player.play
+      ..onPause = player.pause
+      ..onSeek = _seek;
+  }
+
+  void _releaseRemoteControl() {
+    videoPlayerServiceHandler
+      ?..isPlaying = null
+      ..onPlay = null
+      ..onPause = null
+      ..onSeek = null;
+  }
+
+  /// Goes on with other addresses, if there are any.
+  Future<void> _renew() async {
+    final renew = widget.renew;
+    if (renew == null || _isRenewing || _renewals >= _maxRenewals) return;
+    _isRenewing = true;
+    _renewals++;
+    _session?.onEvent('switch.reopen');
+    setState(() {});
+    try {
+      final position = player.position.value;
+      final source = await renew();
+      if (!mounted || source == null) return;
+      _session?.hosts.add(CDNService.shortNameOf(source.video.url));
+      _open(source, position);
+    } finally {
+      _isRenewing = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _sample() async {
+    final session = _session;
+    if (session == null || !player.state.value.isPlaying) return;
+    final cpu = _cpu.read();
+    final (values, status) = await (
+      player.info(),
+      IOSDeviceState.playbackStatus(),
+    ).wait;
+    session
+      ..onSample(
+        cpu: cpu,
+        buffered: (values?['buffered'] as num?)?.toDouble(),
+        dropped: values?['dropped'] as int?,
+        thermal: IOSDeviceState.thermal.index,
+      )
+      ..onBattery(
+        status == null || status['charging'] == true
+            ? null
+            : status['battery'] as int?,
+      );
+    if (values != null) {
+      session.media['size'] = '${values['width']}x${values['height']}';
+    }
+  }
+
   void _onState() {
     final state = player.state.value;
+    final isLoading = state.isBuffering && (state.isPlaying || !state.isReady);
+    _session
+      ?..onPlaying(state.isPlaying)
+      ..onLoading(isLoading && state.isReady);
+    if (!isLoading || state.error != null) {
+      _loadingTimer?.cancel();
+      _loadingTimer = null;
+    } else {
+      _loadingTimer ??= Timer(_maxLoading, () {
+        _loadingTimer = null;
+        _renew();
+      });
+    }
+    if (state.error != null) _renew();
+    if (state.isEnded && widget.isDefault) {
+      // The page below decides what comes next.
+      _leave();
+      return;
+    }
+    videoPlayerServiceHandler?.onUpdateState(
+      state.isPlaying ? .playing : .paused,
+      isLoading,
+      false,
+      position: player.position.value,
+      speed: _rate,
+    );
     if (state.isPlaying && !state.isBuffering) {
       _danmakuController?.resume();
     } else {
@@ -117,6 +253,13 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
     final position = player.position.value;
     if (startup == null && position > widget.position) {
       startup = _opening.elapsed;
+      _session?.onStarted();
+    }
+    if (position.inSeconds != _lastSecond) {
+      _lastSecond = position.inSeconds;
+      // It may break off again much later.
+      if (_lastSecond % 60 == 0) _renewals = 0;
+      widget.playerController.makeHeartBeat(_lastSecond, isManual: true);
     }
     final controller = _danmakuController;
     final ms = position.inMilliseconds ~/ 100 * 100;
@@ -137,7 +280,7 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
     final (values, cpu) = await (player.info(), measureCpuUsage()).wait;
     if (!mounted) return;
     info.value = [
-      '系统播放器（试验）',
+      '系统播放器',
       if (values != null) ...[
         '画面：${values['width']}x${values['height']}，'
             '编码 ${values['codec'] ?? '未知'}',
@@ -166,6 +309,7 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
 
   Future<void> _seek(Duration position) {
     _danmakuController?.clear();
+    _session?.onSeek();
     return player.seek(position);
   }
 
@@ -247,7 +391,7 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
     child: ValueListenableBuilder(
       valueListenable: info,
       builder: (_, lines, _) => Text(
-        lines.isEmpty ? '系统播放器（试验）' : lines.join('\n'),
+        lines.isEmpty ? '系统播放器' : lines.join('\n'),
         style: const TextStyle(fontSize: 11, color: Colors.white),
       ),
     ),
@@ -256,13 +400,14 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
   Widget _buildState() => ValueListenableBuilder(
     valueListenable: player.state,
     builder: (_, state, _) {
-      if (state.error case final error?) {
+      if (state.error case final error? when !_isRenewing) {
         return Padding(
           padding: const .all(32),
           child: SelectableText('系统播放器放不了这个视频\n$error', textAlign: .center),
         );
       }
-      if (state.isBuffering && (state.isPlaying || !state.isReady)) {
+      if (_isRenewing ||
+          state.isBuffering && (state.isPlaying || !state.isReady)) {
         return const IgnorePointer(child: CircularProgressIndicator());
       }
       return const SizedBox.shrink();
@@ -303,6 +448,11 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
                 style: const TextStyle(color: Colors.white),
               ),
             ),
+          ),
+          IconButton(
+            tooltip: '画中画',
+            onPressed: player.togglePip,
+            icon: const Icon(Icons.picture_in_picture_alt, color: Colors.white),
           ),
           IconButton(
             tooltip: '播放数据',

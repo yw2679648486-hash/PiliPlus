@@ -9,5 +9,8 @@ Map<String, String> playerOptions({bool isAudioOnly = false}) => Platform.isIOS
         // mpv 0.42 verifies certificates by default, but this build has none
         // to compare with, so that nothing would play. Same as mpv 0.39.
         'tls-verify': 'no',
+        // Otherwise mpv 0.42 mixes with the sound of other apps, and iOS shows
+        // no Now Playing card and Dynamic Island for those that do.
+        'audio-exclusive': 'yes',
       }
     : const {};

@@ -179,7 +179,8 @@ class SparePlayer with WidgetsBindingObserver {
   static Future<PlayerWithOutput> _create(PlayerConfig config) async {
     final player = await Player.create(
       configuration: PlayerConfiguration(
-        logLevel: kDebugMode ? .warn : .error,
+        // Gaps in the sound are only warnings.
+        logLevel: kDebugMode || Platform.isIOS ? .warn : .error,
         options: {
           ...playerOptions(),
           'video-sync': config.videoSync,

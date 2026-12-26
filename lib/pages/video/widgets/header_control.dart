@@ -653,9 +653,9 @@ class HeaderControlState extends State<HeaderControl>
                 if (Platform.isIOS && !videoDetailCtr.isFileSource)
                   ListTile(
                     dense: true,
-                    title: const Text('系统播放器（试验）', style: titleStyle),
+                    title: const Text('系统播放器', style: titleStyle),
                     subtitle: const Text(
-                      '用苹果自带的播放器继续看这个视频，用来比较发热和耗电',
+                      '用苹果自带的播放器继续看这个视频，可在播放统计里比较耗电',
                       style: subTitleStyle,
                     ),
                     leading: const Icon(Icons.play_circle_outline, size: 20),

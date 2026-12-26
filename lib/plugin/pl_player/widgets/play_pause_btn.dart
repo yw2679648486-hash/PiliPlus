@@ -19,8 +19,9 @@ class PlayOrPauseButton extends StatefulWidget {
 class PlayOrPauseButtonState extends State<PlayOrPauseButton>
     with SingleTickerProviderStateMixin {
   late final AnimationController controller;
-  late final StreamSubscription<bool> subscription;
+  late StreamSubscription<bool> subscription;
   late Player player;
+  late final StreamSubscription<int> _playerSubscription;
 
   @override
   void initState() {
@@ -31,6 +32,17 @@ class PlayOrPauseButtonState extends State<PlayOrPauseButton>
       value: player.state.playing ? 1 : 0,
       duration: const Duration(milliseconds: 200),
     );
+    _listen();
+    _playerSubscription = widget.plPlayerController.playerChanges.listen((_) {
+      final next = widget.plPlayerController.videoPlayerController;
+      if (next == null || next == player) return;
+      subscription.cancel();
+      player = next;
+      _listen();
+    });
+  }
+
+  void _listen() {
     subscription = player.stream.playing.listen((playing) {
       if (playing) {
         controller.forward();
@@ -42,6 +54,7 @@ class PlayOrPauseButtonState extends State<PlayOrPauseButton>
 
   @override
   void dispose() {
+    _playerSubscription.cancel();
     subscription.cancel();
     controller.dispose();
     super.dispose();

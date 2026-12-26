@@ -1,4 +1,5 @@
 import 'dart:async' show Timer, StreamSubscription;
+import 'dart:io' show Platform;
 
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
@@ -6,6 +7,7 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/player_options.dart';
+import 'package:PiliPlus/services/play_stats/play_recorder.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService;
@@ -23,6 +25,7 @@ import 'package:media_kit/media_kit.dart';
 
 mixin BaseAudioController<T>
     on GetxController, TickerProvider, BlockConfigMixin, BlockMixin {
+  final recorder = PlayRecorder();
   bool hasInit = false;
   @override
   Player? player;
@@ -160,6 +163,7 @@ mixin BaseAudioController<T>
   @override
   Future<void>? onSeek(Duration duration) {
     updatePlaybackState(position: duration);
+    recorder.session?.onSeek();
     return player?.seek(duration);
   }
 
@@ -200,6 +204,7 @@ mixin BaseAudioController<T>
     _setMediaHeaderIfNeeded(grpc);
     _url = url;
     lastStart = start;
+    recorder.begin(.listening, urls: [url]);
     await player!.open(Media(url, start: start), play: false);
     await onPlay();
     start = null;
@@ -222,6 +227,7 @@ mixin BaseAudioController<T>
     assert(player == null, subscriptions = null);
     player = await Player.create(
       configuration: PlayerConfiguration(
+        logLevel: Platform.isIOS ? .warn : .error,
         options: {
           'volume': PlatformUtils.isDesktop
               ? (desktopVolume.value * 100).toString()
@@ -236,6 +242,7 @@ mixin BaseAudioController<T>
       player = null;
       return;
     }
+    recorder.attach(player!);
     final stream = player!.stream;
     subscriptions = [
       stream.error.listen(onPlayerError),
@@ -345,6 +352,9 @@ mixin BaseAudioController<T>
     subscriptions?.forEach((e) => e.cancel());
     subscriptions?.clear();
     subscriptions = null;
+    recorder
+      ..end()
+      ..detach();
     player?.dispose();
     player = null;
     animController.dispose();
