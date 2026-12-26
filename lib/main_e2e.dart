@@ -491,8 +491,6 @@ Future<void> _switches() async {
   await pl.play();
   await _wait(2000);
   e2e('plays again $_short');
-  await _away('mpv', () => _short);
-  await _switch('after the background', pl.refreshPlayer);
   // Left while the next one is loading.
   unawaited(pl.refreshPlayer());
   await _wait(200);
@@ -547,7 +545,6 @@ Future<void> _switches() async {
       await _wait(2000);
       e2e('pip left=${!s.player.state.value.isInPip} ${_systemState(s)}');
     }
-    await _away('system', () => _systemState(s));
     await Navigator.of(s.context).maybePop();
     await _wait(4000);
     e2e('back $_short full=${PlPlayerController.instance!.isFullScreen.value}');
@@ -583,6 +580,32 @@ Future<void> _switches() async {
     await _wait(1500);
   }
 
+  await _logStats();
+  unawaited(Get.toNamed('/playStats'));
+  await _wait(8000);
+  Get.back();
+  await _wait(1500);
+  e2e('=== FOREGROUND DONE');
+
+  await _open(list[2]);
+  await _away('mpv', () => _short);
+  await _switch(
+    'after the background',
+    PlPlayerController.instance!.refreshPlayer,
+  );
+  await GStorage.setting.put(SettingBoxKey.preferSystemPlayer, true);
+  unawaited(PlPlayerController.instance!.triggerFullScreen());
+  await _until(() => _findSystemPage()?.player.state.value.isPlaying ?? false);
+  await _wait(3000);
+  if (_findSystemPage() case final s?) {
+    await _away('system', () => _systemState(s));
+  } else {
+    e2e('NO PAGE $_short');
+  }
+  e2e('=== DONE');
+}
+
+Future<void> _logStats() async {
   final sessions = await PlayStats.instance.read();
   for (final e in sessions) {
     e2e('STATS ${jsonEncode(e)}');
@@ -590,9 +613,6 @@ Future<void> _switches() async {
   for (final MapEntry(:key, :value) in PlaySummary.byKind(sessions).entries) {
     e2e('SUMMARY ${key.label}: ${value.describe().join('; ')}');
   }
-  unawaited(Get.toNamed('/playStats'));
-  await _wait(30000);
-  e2e('=== DONE');
 }
 
 int? _lastHandle;
