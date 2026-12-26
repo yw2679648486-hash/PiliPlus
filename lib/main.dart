@@ -201,7 +201,9 @@ void main() async {
       customParameters: customParameters,
     );
   } else {
-    runApp(const MyApp());
+    // Always on in the simulator. A failed assertion about it (debug builds
+    // only) keeps Flutter from disposing pages that were left.
+    runApp(const ExcludeSemantics(child: MyApp()));
   }
 
   if (PlatformUtils.isDesktop) {

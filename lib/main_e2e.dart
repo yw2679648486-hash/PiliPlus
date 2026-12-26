@@ -9,6 +9,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/main.dart' as app;
+import 'package:PiliPlus/pages/live_room/widgets/header_control.dart';
 import 'package:PiliPlus/pages/system_player/view.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
@@ -126,6 +127,20 @@ bool get _isShown {
       (p.state.videoParams.dw ?? 0) > 0;
 }
 
+LiveHeaderControl? _findLiveHeader() {
+  LiveHeaderControl? result;
+  void visit(Element e) {
+    if (e.widget case final LiveHeaderControl widget) {
+      result = widget;
+    } else {
+      e.visitChildren(visit);
+    }
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(visit);
+  return result;
+}
+
 int _frames = 0;
 
 /// How often the interface is built and drawn again, the video not included.
@@ -169,10 +184,19 @@ Future<void> _all() async {
   final list = (hot as Success).response as List;
 
   e2e('=== FRAMES');
-  await _open(list[12]);
+  // One that doesn't end meanwhile.
+  await _open(list.firstWhere((e) => (e.duration as int) > 300));
   final pl = PlPlayerController.instance!;
   e2e(_state);
   await _breakPicture('video');
+  await pl.pause();
+  pl.videoPlayerController!.setProperty('vid', 'no');
+  await _wait(3000);
+  e2e('paused without a picture: vid='
+      '${pl.videoPlayerController!.getProperty('vid')}');
+  await pl.play();
+  await _until(() => pl.videoPlayerController!.getProperty('vid') != 'no', 15);
+  e2e('playing again: $_state');
   final hadDanmaku = pl.enableShowDanmaku.value;
   pl.controls = false;
   pl.enableShowDanmaku.value = false;
@@ -207,6 +231,7 @@ Future<void> _all() async {
       if (i == 0) await _breakPicture('live');
       final hadDanmaku = pl.enableShowLiveDanmaku.value;
       pl.enableShowLiveDanmaku.value = false;
+      _findLiveHeader()?.liveController.title.value = '很长的直播间标题' * 8;
       pl.controls = false;
       await _wait(3000);
       await _countFrames('live, controls hidden, no danmaku');
