@@ -402,6 +402,7 @@ Future<void> _switch(
   var isDone = false;
   int? changed, longest = 0, empty = 0, notLoaded = 0, back = 0;
   int still = 0, last = watch.elapsedMilliseconds;
+  final stops = <String>[];
   int? jump;
   Duration position = old.state.position;
   unawaited(
@@ -425,6 +426,7 @@ Future<void> _switch(
     if (p.state.position != position) {
       if (p.state.position < position) back = back! + 1;
       position = p.state.position;
+      if (still > 300) stops.add('${now - still}+$still');
       still = 0;
     } else {
       still += now - last;
@@ -437,6 +439,7 @@ Future<void> _switch(
     'SWITCH $title changed=$changed ms jump=$jump ms longest stop=$longest ms '
     'no picture=$empty ms loading=$notLoaded ms backwards=$back to $_short',
   );
+  e2e('  stops $stops');
   e2e('  audio ${await IOSDeviceState.playbackStatus()}');
 }
 
@@ -460,6 +463,8 @@ Future<void> _switches() async {
   e2e('video ${await _kernel(pl.videoPlayerController!)}');
   e2e('audio ${await IOSDeviceState.playbackStatus()}');
   e2e('card ${(await IOSDeviceState.nowPlayingInfo())?.replaceAll('\n', ' ')}');
+  // For comparison.
+  await _switch('nothing', () => _wait(12000));
   await _switch('same address', pl.refreshPlayer);
   await _switch('again', pl.refreshPlayer);
   final qualities = c.data.dash!.video!.map((e) => e.quality).toSet().toList();
