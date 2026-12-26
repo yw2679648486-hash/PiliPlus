@@ -53,7 +53,9 @@ mixin _LiveDMMixin
     if (scrollController.hasClients) {
       scrollController.animateTo(
         scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 500),
+        // Shorter than the interval above: busy rooms would never stop drawing
+        // at the full rate of the screen.
+        duration: const Duration(milliseconds: 250),
         curve: Curves.linearToEaseOut,
       );
     }

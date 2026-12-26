@@ -29,6 +29,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/missing_video_detector.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/render_size.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/spare_player.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
@@ -732,6 +733,29 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     },
   );
 
+  final missingVideoDetector = MissingVideoDetector();
+
+  /// iOS: selects the video track again if it is off without a reason.
+  void _checkVideoTrack(NativePlayer player) {
+    if (missingVideoDetector.onSecond(
+      isExpected:
+          // Always known while there is a picture.
+          (player.state.videoParams.dw ?? 0) == 0 &&
+          // The first ones are "auto" and "no".
+          player.state.tracks.video.length > 2 &&
+          player.state.playing &&
+          !onlyPlayAudio.value &&
+          !_isInBackground &&
+          !_isVideoOff,
+      isOff: () => player.getProperty('vid') == 'no',
+    )) {
+      // "auto" alone changes nothing if it was set before.
+      player
+        ..setProperty('vid', 'no')
+        ..setProperty('vid', 'auto');
+    }
+  }
+
   /// What was loaded when it was last checked.
   String? _loadedUntil;
 
@@ -878,6 +902,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             ]);
       _onProblem = dataSource is NetworkSource && !isLive ? onProblem : null;
       _stallDetector.reset();
+      missingVideoDetector.reset();
       _loadedUntil = null;
       _failureTimer?.cancel();
       _failureTimer = null;
@@ -1446,6 +1471,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
 
           this.position.value = posInSeconds;
+          if (Platform.isIOS) _checkVideoTrack(player);
 
           makeHeartBeat(posInSeconds);
         }
