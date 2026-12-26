@@ -11,5 +11,8 @@ Map<String, String> playerOptions({bool isAudioOnly = false}) => Platform.isIOS
         'tls-verify': 'no',
         'log-file':
             '${Directory.systemTemp.path}/mpv${DateTime.now().millisecondsSinceEpoch}.log',
+        // Otherwise mpv 0.42 mixes with the sound of other apps, and iOS shows
+        // no Now Playing card and Dynamic Island for those that do.
+        'audio-exclusive': 'yes',
       }
     : const {};

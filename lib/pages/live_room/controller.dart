@@ -128,6 +128,7 @@ class LiveRoomController extends GetxController
     return plPlayerController.setDataSource(
       NetworkSource(videoSource: videoUrl!, audioSource: null),
       isLive: true,
+      liveRoomId: roomId,
       autoplay: autoplay,
       isVertical: isVertical.value,
       autoFullScreenFlag: autoFullScreenFlag,

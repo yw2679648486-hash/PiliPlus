@@ -86,14 +86,46 @@ abstract final class IOSDeviceState {
   static Future<String?> nowPlayingInfo() async {
     if (!Platform.isIOS) return null;
     try {
-      final signed = await _channel.invokeMethod<String>('signedBundleId');
-      if (signed == null) return null;
+      final (signed, status) = await (
+        _channel.invokeMethod<String>('signedBundleId'),
+        playbackStatus(),
+      ).wait;
       final info = await PackageInfo.fromPlatform();
-      return describeSigning(signed: signed, bundle: info.packageName);
+      final lines = [
+        ?describeAudioSession(status),
+        if (signed != null)
+          describeSigning(signed: signed, bundle: info.packageName),
+      ];
+      return lines.isEmpty ? null : lines.join('\n');
     } catch (e) {
       if (kDebugMode) debugPrint('nowPlayingInfo: $e');
       return null;
     }
+  }
+
+  /// Battery and sound output: `battery` in percent, `charging`, `route`,
+  /// `sampleRate`, `category`, `mixes`.
+  static Future<Map?> playbackStatus() async {
+    if (!Platform.isIOS) return null;
+    try {
+      return await _channel.invokeMethod<Map>('playbackStatus');
+    } catch (e) {
+      if (kDebugMode) debugPrint('playbackStatus: $e');
+      return null;
+    }
+  }
+
+  /// Whether iOS regards the app as the one that is playing. It shows no card
+  /// for sound that mixes with that of other apps.
+  @visibleForTesting
+  static String? describeAudioSession(Map? status) {
+    if (status == null) return null;
+    final isMain =
+        status['category'] == 'AVAudioSessionCategoryPlayback' &&
+        status['mixes'] != true;
+    return isMain
+        ? '声音：独占播放，会显示播放卡片和灵动岛'
+        : '声音：与其他应用混合（${status['category']}），不会显示播放卡片和灵动岛';
   }
 
   /// Support for the frame interpolation and super resolution of the system.

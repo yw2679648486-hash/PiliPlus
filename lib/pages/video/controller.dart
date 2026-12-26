@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert' show utf8, jsonDecode;
 import 'dart:io' show Platform, File;
 
-import 'package:PiliPlus/e2e_log.dart';
 import 'package:PiliPlus/common/style.dart';
+import 'package:PiliPlus/e2e_log.dart';
 import 'package:PiliPlus/common/widgets/modal_bottom_sheet_layout.dart';
 import 'package:PiliPlus/common/widgets/pair.dart';
 import 'package:PiliPlus/common/widgets/progress_bar/segment_progress_bar.dart';
@@ -51,6 +51,8 @@ import 'package:PiliPlus/pages/video/play_url_prefetch.dart';
 import 'package:PiliPlus/pages/video/post_panel/view.dart';
 import 'package:PiliPlus/pages/video/send_danmaku/view.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/plugin/pl_player/models/data_status.dart';
+import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
@@ -523,7 +525,7 @@ class VideoDetailController extends GetxController
                   );
                   if (res.isSuccess) {
                     mediaList.removeAt(index);
-                    _e2eToast('取消收藏');
+                    SmartDialog.showToast('取消收藏');
                   } else {
                     res.toast();
                   }
@@ -612,10 +614,10 @@ class VideoDetailController extends GetxController
                   try {
                     final part = ugcIntroCtr.videoDetail.value.pages![item];
                     ugcIntroCtr.onChangeEpisode(part);
-                    _e2eToast('已跳至第${item + 1}P');
+                    SmartDialog.showToast('已跳至第${item + 1}P');
                   } catch (e) {
                     if (kDebugMode) debugPrint('$e');
-                    _e2eToast('跳转失败');
+                    SmartDialog.showToast('跳转失败');
                   }
                   onRemoveItem(listData.indexOf(item), item);
                 } else if (item is SegmentModel) {
@@ -636,7 +638,7 @@ class VideoDetailController extends GetxController
   /// 发送弹幕
   Future<void> showShootDanmakuSheet() async {
     if (plPlayerController.dmState.contains(cid.value)) {
-      _e2eToast('UP主已关闭弹幕');
+      SmartDialog.showToast('UP主已关闭弹幕');
       return;
     }
     final isPlaying =
@@ -889,17 +891,17 @@ class VideoDetailController extends GetxController
         _line = line;
         videoUrl = line.url;
         _lineSwitches++;
-        _e2eToast('缓冲较慢，已换到 ${CDNService.describe(line.url)}');
+        _showLineHint('缓冲较慢，已换到 ${CDNService.describe(line.url)}');
         return _reopen(position);
       }
       if (line == null && problem != .interrupted && !_toldSlowNetwork) {
         _toldSlowNetwork = true;
-        _e2eToast('各线路都较慢，可尝试降低画质');
+        _showLineHint('各线路都较慢，可尝试降低画质');
       }
     }
     if (problem == .stuck && _reconnects < _maxReconnects) {
       _reconnects++;
-      _e2eToast('加载中断，正在重新连接');
+      _showLineHint('加载中断，正在重新连接');
       return _reopen(position);
     }
     return false;
@@ -918,7 +920,7 @@ class VideoDetailController extends GetxController
     if (isOk) {
       if (old != videoUrl) {
         _lineSwitches++;
-        _e2eToast('线路打不开，已换到 ${CDNService.describe(videoUrl!)}');
+        _showLineHint('线路打不开，已换到 ${CDNService.describe(videoUrl!)}');
       }
       return _reopen(position);
     }
@@ -931,6 +933,11 @@ class VideoDetailController extends GetxController
       return true;
     }
     return false;
+  }
+
+  static void _showLineHint(String text) {
+    e2eLog('E2E HINT $text');
+    if (Pref.showLineHints) SmartDialog.showToast(text);
   }
 
   Future<bool> _reopen(Duration position) async {
@@ -989,31 +996,95 @@ class VideoDetailController extends GetxController
     return (video: video, audio: audio);
   }
 
+  /// The same as [systemPlayerSource] with other addresses, after those didn't
+  /// work any more.
+  Future<SystemPlayerSource?> _renewSystemPlayerSource() async {
+    final cid = this.cid.value;
+    final old = videoUrl;
+    final deadline = VideoUtils.getPlayUrlDeadline([videoUrl, audioUrl]);
+    if (deadline == null ||
+        DateTime.now().isBefore(
+          deadline.subtract(const Duration(seconds: 30)),
+        )) {
+      _slowLines.addAll([?_line?.key, ?_audioLine?.key]);
+      final isOk = await _findLines(_currentAudio, verify: true);
+      if (isClosed || cid != this.cid.value) return null;
+      if (isOk == true && videoUrl != old) return systemPlayerSource;
+    }
+    final quality = currentVideoQa.value;
+    if (quality == null) return null;
+    final result = await _getVideoUrl(quality.code);
+    if (isClosed || cid != this.cid.value) return null;
+    if (result case Success(:final response) when (response.dash != null)) {
+      data = response;
+      firstVideo = findVideoByQa(quality.code, setCodecs: true);
+      _slowLines.clear();
+      if (await _chooseLine(_currentAudio)) return systemPlayerSource;
+    }
+    return null;
+  }
+
+  bool _isSystemPlayerOpen = false;
+
+  /// Whether the player of the system is used for it. It does nothing but
+  /// playing, whatever needs more stays here.
+  bool _onFullScreen() {
+    if (!Platform.isIOS || !Pref.preferSystemPlayer) return false;
+    // Rotating the device calls this as well.
+    if (_isSystemPlayerOpen) return true;
+    final context = Get.context;
+    if (context == null ||
+        !plPlayerController.dataStatus.loaded ||
+        plPlayerController.superResolutionType.value != .disable ||
+        plPlayerController.frameInterpolation.value ||
+        plPlayerController.onlyPlayAudio.value ||
+        vttSubtitlesIndex.value > 0 ||
+        systemPlayerSource == null) {
+      return false;
+    }
+    openSystemPlayer(
+      context,
+      videoPlayerServiceHandler?.mediaItem.value?.title ?? '',
+      isDefault: true,
+    );
+    return true;
+  }
+
   /// Goes on with the player of the system until the user returns.
-  Future<void> openSystemPlayer(BuildContext context, String title) async {
+  Future<void> openSystemPlayer(
+    BuildContext context,
+    String title, {
+    bool isDefault = false,
+  }) async {
+    if (_isSystemPlayerOpen) return;
     final source = systemPlayerSource;
-    e2eLog('E2E SYSTEM source=${source != null}');
     if (source == null) {
       SmartDialog.showToast('系统播放器放不了这个视频，可以换一种解码格式再试');
       return;
     }
     final cid = this.cid.value;
     final position = plPlayerController.position.value;
-    await plPlayerController.pause(isInterrupt: true);
-    e2eLog('E2E SYSTEM paused, mounted=${context.mounted}');
-    if (!context.mounted) return;
-    final result = await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<Duration>(
-        builder: (_) => SystemPlayerPage(
-          title: title,
-          cid: cid,
-          source: source,
-          position: Duration(seconds: position),
-          playerController: plPlayerController,
+    _isSystemPlayerOpen = true;
+    final Duration? result;
+    try {
+      await plPlayerController.pause(isInterrupt: true);
+      if (!context.mounted) return;
+      result = await Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute<Duration>(
+          builder: (_) => SystemPlayerPage(
+            title: title,
+            cid: cid,
+            source: source,
+            renew: _renewSystemPlayerSource,
+            position: Duration(seconds: position),
+            playerController: plPlayerController,
+            isDefault: isDefault,
+          ),
         ),
-      ),
-    );
-    e2eLog('E2E SYSTEM popped result=$result closed=$isClosed');
+      );
+    } finally {
+      _isSystemPlayerOpen = false;
+    }
     if (isClosed || result == null || cid != this.cid.value) return;
     await plPlayerController.seekTo(result);
     await plPlayerController.play();
@@ -1115,6 +1186,7 @@ class VideoDetailController extends GetxController
       rotate: _rotate,
       onPlayUrlExpired: isFileSource ? null : _onPlayUrlExpired,
       onProblem: isFileSource ? null : _onProblem,
+      onFullScreen: isFileSource ? null : _onFullScreen,
     );
 
     if (isClosed) return;
@@ -1154,7 +1226,7 @@ class VideoDetailController extends GetxController
   void setLanguage(String language) {
     if (currLang.value == language) return;
     if (!isLoginVideo) {
-      _e2eToast('账号未登录');
+      SmartDialog.showToast('账号未登录');
       return;
     }
     currLang.value = language;
@@ -1316,7 +1388,7 @@ class VideoDetailController extends GetxController
       }
 
       if (data.acceptDesc?.contains('试看') == true) {
-        _e2eToast(
+        SmartDialog.showToast(
           '该视频为专属视频，仅提供试看',
           displayTime: const Duration(seconds: 3),
         );
@@ -1346,7 +1418,7 @@ class VideoDetailController extends GetxController
           await initPlayerIfNeeded(autoFullScreenFlag);
           return;
         } else {
-          _e2eToast('视频资源不存在');
+          SmartDialog.showToast('视频资源不存在');
           _autoPlay.value = false;
           videoState.value = false;
           if (plPlayerController.isFullScreen.value) {
@@ -1366,7 +1438,7 @@ class VideoDetailController extends GetxController
         return;
       }
       if (isTooHot) {
-        _e2eToast(
+        SmartDialog.showToast(
           IOSDeviceState.isHot ? '手机过热，已降为1080P' : '低电量模式，已降为1080P',
         );
       }
@@ -2058,10 +2130,4 @@ class VideoDetailController extends GetxController
       res.toast();
     }
   }
-}
-
-void _e2eToast(String msg, {Duration? displayTime}) {
-  // ignore: avoid_print
-  e2eLog('E2E TOAST $msg');
-  SmartDialog.showToast(msg, displayTime: displayTime);
 }

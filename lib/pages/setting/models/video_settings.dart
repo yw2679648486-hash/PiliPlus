@@ -68,6 +68,30 @@ List<SettingsModel> get videoSettings => [
     onTap: _showLiveCDNDialog,
   ),
   const SwitchModel(
+    title: '换线时弹出提示',
+    subtitle: '自动更换线路、重新连接时显示提示；关闭后可在播放信息里查看',
+    leading: Icon(Icons.alt_route),
+    setKey: SettingBoxKey.showLineHints,
+    defaultVal: false,
+  ),
+  if (Platform.isIOS)
+    const SwitchModel(
+      title: '全屏时用系统播放器',
+      subtitle:
+          '试验功能。画面由系统直接显示，可能更省电；'
+          '开着超分、插帧或字幕时仍用原播放器，不会自动跳过片段',
+      leading: Icon(Icons.play_circle_outline),
+      setKey: SettingBoxKey.preferSystemPlayer,
+      defaultVal: false,
+    ),
+  if (Platform.isIOS)
+    NormalModel(
+      title: '播放统计',
+      subtitle: '卡顿、爆音、换线、占用和耗电，可导出用于优化',
+      leading: const Icon(Icons.query_stats),
+      onTap: (_, _) => Get.toNamed('/playStats'),
+    ),
+  const SwitchModel(
     title: 'CDN 测速',
     leading: Icon(Icons.speed),
     subtitle: '测速通过模拟加载视频实现，注意流量消耗，结果仅供参考',

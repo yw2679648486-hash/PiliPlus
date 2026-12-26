@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import Flutter
 import UIKit
@@ -52,6 +53,8 @@ final class DeviceStatePlugin: NSObject, FlutterPlugin {
       result(Self.capabilities)
     case "signedBundleId":
       result(Self.signedBundleId)
+    case "playbackStatus":
+      result(Self.playbackStatus)
     case "frameProcessors":
       result(Self.frameProcessors)
     default:
@@ -131,6 +134,21 @@ final class DeviceStatePlugin: NSObject, FlutterPlugin {
       }
     #endif
     return nil
+  }
+
+  /// For the statistics, and to tell why there is no Now Playing card.
+  private static var playbackStatus: [String: Any] {
+    let device = UIDevice.current
+    device.isBatteryMonitoringEnabled = true
+    let session = AVAudioSession.sharedInstance()
+    return [
+      "battery": Int((device.batteryLevel * 100).rounded()),
+      "charging": device.batteryState != .unplugged,
+      "route": session.currentRoute.outputs.first?.portType.rawValue ?? "",
+      "sampleRate": Int(session.sampleRate),
+      "category": session.category.rawValue,
+      "mixes": session.categoryOptions.contains(.mixWithOthers),
+    ]
   }
 
   private static var state: [String: Any] {

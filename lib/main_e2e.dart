@@ -1,6 +1,7 @@
 // Test entry: the recommendations, and opening one video after another. Only on
 // the test branch.
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 import 'dart:io';
 
 import 'package:PiliPlus/e2e_log.dart';
@@ -12,6 +13,9 @@ import 'package:PiliPlus/main.dart' as app;
 import 'package:PiliPlus/pages/live_room/widgets/header_control.dart';
 import 'package:PiliPlus/pages/system_player/view.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
+import 'package:PiliPlus/plugin/system_player/hls_server.dart';
+import 'package:PiliPlus/services/play_stats/play_stats.dart';
+import 'package:PiliPlus/services/play_stats/play_summary.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/utils/ios/cpu_usage.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
@@ -43,7 +47,7 @@ void main() {
   };
   app.main();
   unawaited(
-    _systemOnly().catchError((Object e, StackTrace s) {
+    _switches().catchError((Object e, StackTrace s) {
       e2e('CRASH $e $s'.replaceAll('\n', ' '));
       e2e('=== DONE');
     }),
@@ -372,6 +376,217 @@ Future<void> _systemOnly() async {
     await _wait(2500);
     e2e('SYSTEM $i left, instance=${PlPlayerController.instance != null}');
   }
+  e2e('=== DONE');
+}
+
+String get _short {
+  final p = PlPlayerController.instance?.videoPlayerController;
+  return 'handle=${p?.handle.toRadixString(16)} '
+      'pos=${p?.state.position.inMilliseconds} playing=${p?.state.playing} '
+      'size=${p?.state.width}x${p?.state.height} ao=${p?.getProperty('current-ao')} '
+      'cache=${p?.getProperty('demuxer-cache-duration')} memory=$_memory';
+}
+
+/// Watches the picture and the position while [action] exchanges the player.
+Future<void> _switch(
+  String title,
+  Future<void>? Function() action, {
+  int seconds = 40,
+  Future<void> Function()? meanwhile,
+}) async {
+  final pl = PlPlayerController.instance!;
+  final old = pl.videoPlayerController!;
+  final before = pl.playerChanges.value;
+  e2e('SWITCH $title from $_short');
+  final watch = Stopwatch()..start();
+  var isDone = false;
+  int? changed, longest = 0, empty = 0, notLoaded = 0, back = 0;
+  int still = 0, last = watch.elapsedMilliseconds;
+  int? jump;
+  Duration position = old.state.position;
+  unawaited(
+    Future.sync(() => action()).whenComplete(() {
+      isDone = true;
+      e2e('  action done after ${watch.elapsedMilliseconds} ms');
+    }),
+  );
+  if (meanwhile != null) unawaited(meanwhile());
+  while (watch.elapsed.inSeconds < seconds) {
+    await _wait(20);
+    final now = watch.elapsedMilliseconds;
+    final p = pl.videoPlayerController;
+    if (pl.playerChanges.value != before && changed == null) {
+      changed = now;
+      jump = (p!.state.position - position).inMilliseconds;
+    }
+    if (p == null) continue;
+    if (pl.videoController?.rect.value?.isEmpty ?? true) empty = empty! + now - last;
+    if (pl.dataStatus.value.name != 'loaded') notLoaded = notLoaded! + now - last;
+    if (p.state.position != position) {
+      if (p.state.position < position) back = back! + 1;
+      position = p.state.position;
+      still = 0;
+    } else {
+      still += now - last;
+      if (still > longest!) longest = still;
+    }
+    last = now;
+    if (isDone && now > (changed ?? now) + 3000) break;
+  }
+  e2e(
+    'SWITCH $title changed=$changed ms jump=$jump ms longest stop=$longest ms '
+    'no picture=$empty ms loading=$notLoaded ms backwards=$back to $_short',
+  );
+  e2e('  audio ${await IOSDeviceState.playbackStatus()}');
+}
+
+Future<void> _switches() async {
+  await _wait(4000);
+  _logErrors();
+  await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
+  await GStorage.setting.put(SettingBoxKey.continuePlayInBackground, true);
+  var hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  for (var i = 0; i < 20 && hot is! Success; i++) {
+    e2e('no list yet: $hot');
+    await _wait(3000);
+    hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  }
+  final list = ((hot as Success).response as List)
+      .where((e) => (e.duration as int) > 300 && e.redirectUrl == null)
+      .toList();
+  await _open(list[0]);
+  final pl = PlPlayerController.instance!;
+  final c = VideoDetailController.e2e!;
+  e2e('video ${await _kernel(pl.videoPlayerController!)}');
+  e2e('audio ${await IOSDeviceState.playbackStatus()}');
+  e2e('card ${(await IOSDeviceState.nowPlayingInfo())?.replaceAll('\n', ' ')}');
+  await _switch('same address', pl.refreshPlayer);
+  await _switch('again', pl.refreshPlayer);
+  final qualities = c.data.dash!.video!.map((e) => e.quality).toSet().toList();
+  e2e('qualities $qualities now ${c.currentVideoQa.value}');
+  await _switch('quality', () {
+    c.currentVideoQa.value = qualities.last;
+    return c.updatePlayer();
+  });
+  await _switch(
+    'seek meanwhile',
+    pl.refreshPlayer,
+    meanwhile: () async {
+      await _wait(300);
+      await pl.seekTo(const Duration(seconds: 120));
+    },
+  );
+  await pl.setPlaybackSpeed(1.5);
+  await _switch('speed 1.5', pl.refreshPlayer);
+  e2e('speed=${pl.videoPlayerController!.getProperty('speed')}');
+  await pl.pause();
+  await _wait(500);
+  await _switch('paused', pl.refreshPlayer);
+  e2e('still paused: ${!pl.videoPlayerController!.state.playing}');
+  await pl.play();
+  await _wait(2000);
+  e2e('plays again $_short');
+  await _away('mpv', () => _short);
+  await _switch('after the background', pl.refreshPlayer);
+  // Left while the next one is loading.
+  unawaited(pl.refreshPlayer());
+  await _wait(200);
+  Get.back();
+  await _wait(4000);
+  e2e('left meanwhile: instance=${PlPlayerController.instance != null}');
+
+  e2e('--- SYSTEM instead of the full screen');
+  await GStorage.setting.put(SettingBoxKey.preferSystemPlayer, true);
+  await _open(list[1]);
+  unawaited(PlPlayerController.instance!.triggerFullScreen());
+  await _until(() {
+    final v = _findSystemPage()?.player.state.value;
+    return v != null && v.isReady && v.isPlaying;
+  });
+  await _wait(3000);
+  // As if the device was rotated.
+  unawaited(PlPlayerController.instance!.triggerFullScreen());
+  await _wait(1000);
+  final s = _findSystemPage();
+  if (s == null) {
+    e2e('NO PAGE $_short');
+  } else {
+    e2e('system ${_systemState(s)}');
+    e2e('audio ${await IOSDeviceState.playbackStatus()}');
+    final position = s.player.position.value;
+    // The address stops working.
+    unawaited(
+      s.player.open(
+        video: const DashTrack(
+          url: 'https://upos-sz-mirrorcosov.bilivideo.com/none.m4s',
+          codecs: 'avc1.640032',
+          bandwidth: 1,
+          initEnd: 10,
+          indexEnd: 20,
+        ),
+        audio: null,
+        position: position,
+      ),
+    );
+    await _wait(500);
+    final isBack = await _until(
+      () => s.player.state.value.isReady && s.player.state.value.isPlaying,
+    );
+    await _wait(3000);
+    e2e('renewed=$isBack from ${position.inMilliseconds} ${_systemState(s)}');
+    await s.player.togglePip();
+    await _wait(3000);
+    e2e('pip=${s.player.state.value.isInPip} ${_systemState(s)}');
+    if (s.player.state.value.isInPip) {
+      await s.player.togglePip();
+      await _wait(2000);
+      e2e('pip left=${!s.player.state.value.isInPip} ${_systemState(s)}');
+    }
+    await _away('system', () => _systemState(s));
+    await Navigator.of(s.context).maybePop();
+    await _wait(4000);
+    e2e('back $_short full=${PlPlayerController.instance!.isFullScreen.value}');
+  }
+  await GStorage.setting.put(SettingBoxKey.preferSystemPlayer, false);
+  Get.until((route) => route.isFirst);
+  await _wait(2000);
+
+  e2e('--- LIVE');
+  final live = await LiveHttp.liveFeedIndex(pn: 1);
+  final rooms =
+      ((live as Success).response.cardList as List?)
+          ?.map((e) => e.cardData?.smallCardV1?.roomid)
+          .whereType<int>()
+          .take(2)
+          .toList() ??
+      [];
+  for (final room in rooms) {
+    PageUtils.toLiveRoom(room);
+    await _wait(2000);
+    final isShown = await _until(() => _isShown);
+    e2e('room $room shown=$isShown $_short');
+    if (isShown) {
+      await _wait(15000);
+      await _switch('live', PlPlayerController.instance!.refreshPlayer);
+      await _switch('live new address', () async {
+        await _findLiveHeader()?.liveController.queryLiveUrl();
+      });
+      await _wait(20000);
+      e2e('room $room $_short');
+    }
+    Get.back();
+    await _wait(1500);
+  }
+
+  final sessions = await PlayStats.instance.read();
+  for (final e in sessions) {
+    e2e('STATS ${jsonEncode(e)}');
+  }
+  for (final MapEntry(:key, :value) in PlaySummary.byKind(sessions).entries) {
+    e2e('SUMMARY ${key.label}: ${value.describe().join('; ')}');
+  }
+  unawaited(Get.toNamed('/playStats'));
+  await _wait(30000);
   e2e('=== DONE');
 }
 

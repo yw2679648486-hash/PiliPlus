@@ -31,8 +31,10 @@ import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/missing_video_detector.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/render_size.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/source_handover.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/spare_player.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
+import 'package:PiliPlus/services/play_stats/play_recorder.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
@@ -776,6 +778,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return false;
     }
     _isHandlingProblem = true;
+    _recorder.session?.onEvent('problem.${problem.name}');
     try {
       final position = _videoPlayerController?.state.position ?? Duration.zero;
       return await callback(
@@ -859,6 +862,166 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   // offline
   bool get isFileSource => dataSource is FileSource;
 
+  /// iOS: the player was replaced by another one. Whatever belongs to a player
+  /// has to be built again.
+  final RxInt playerChanges = 0.obs;
+  int _handoverId = 0;
+  int? _liveRoomId;
+  Volume? _volume;
+  int? _rotate;
+
+  bool get _canHandOver =>
+      Platform.isIOS &&
+      _playerCount != 0 &&
+      _videoPlayerController != null &&
+      dataStatus.loaded &&
+      (onlyPlayAudio.value ||
+          _videoController?.rect.value?.isEmpty == false &&
+              _videoPlayerController!.state.width > 0) &&
+      // The GPU can't be used, and the window belongs to the old picture.
+      !_isInBackground &&
+      !IOSPipHelper.isActive;
+
+  final _recorder = PlayRecorder();
+
+  /// Returns whether something else is shown instead.
+  bool Function()? _onFullScreen;
+
+  /// Loads [source], which has the same video as the current one, with another
+  /// player, that takes over when it has got as far. There is no gap this way.
+  Future<HandoverResult> _handOver(
+    DataSource source, {
+    bool autoplay = true,
+    VoidCallback? onTakeOver,
+  }) async {
+    final watch = Stopwatch()..start();
+    final result = await _tryHandOver(source, autoplay, onTakeOver);
+    if (result == .done) {
+      _recorder.setSource([source.videoSource, source.audioSource]);
+    }
+    if (result != .cancelled) {
+      _recorder.session?.onEvent(
+        'switch.${result.name}',
+        ms: watch.elapsedMilliseconds,
+      );
+    }
+    return result;
+  }
+
+  Future<HandoverResult> _tryHandOver(
+    DataSource source,
+    bool autoplay,
+    VoidCallback? onTakeOver,
+  ) async {
+    if (!_canHandOver || source is! NetworkSource) return .unsupported;
+    final id = ++_handoverId;
+    final player = _videoPlayerController!;
+    final oldSource = dataSource;
+    bool isCancelled() =>
+        id != _handoverId ||
+        _playerCount == 0 ||
+        _videoPlayerController != player ||
+        !identical(dataSource, oldSource);
+    // It plays on with the old one then, or has to be opened the usual way.
+    bool isImpossible() => _isInBackground || IOSPipHelper.isActive;
+
+    final next = await _takePlayer();
+    var result = HandoverResult.failed;
+    try {
+      if (isCancelled()) {
+        result = .cancelled;
+      } else {
+        final current = _HandoverSide(player, () => _lastPosition);
+        final start = isLive ? null : SourceHandover.startOf(current);
+        await next.output.setSize();
+        if (superResolutionType.value != .disable) {
+          await setShader(null, next.player);
+        }
+        final rate = player.state.rate;
+        if (next.player.state.rate != rate) await next.player.setRate(rate);
+        await next.player.open(
+          _createMedia(source, start, _volume, _rotate),
+          play: false,
+        );
+        result = await SourceHandover(
+          current: current,
+          next: _HandoverSide(
+            next.player,
+            () => Duration.zero,
+            output: onlyPlayAudio.value ? null : next.output,
+          ),
+          isLive: isLive,
+          isCancelled: () => isCancelled() || isImpossible(),
+        ).run(start ?? Duration.zero);
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('handover: $e');
+    }
+    if (isCancelled()) {
+      result = .cancelled;
+    } else if (isImpossible()) {
+      result = .unsupported;
+    }
+    if (result != .done) {
+      SparePlayer.instance.give(_playerConfig, next);
+      return result;
+    }
+
+    // Paused by the user, not because the stream has ended.
+    final isPaused = !player.state.playing && !player.state.completed;
+    final output = _videoController!;
+    _removeListeners();
+    player.setProperty('pause', 'yes');
+    onTakeOver?.call();
+    _videoPlayerController = next.player;
+    _videoController = next.output;
+    _startListeners(next.player);
+    // Nobody was listening yet.
+    updateDuration(next.player.state.duration);
+    buffered.value = next.player.state.buffer.inSeconds;
+    if (autoplay && !isPaused) await next.player.play();
+    isBuffering.value = false;
+    playerChanges.value++;
+    updateRenderSize();
+    // Its picture is still shown until the next frame.
+    Timer(
+      const Duration(milliseconds: 200),
+      () => SparePlayer.instance.give(_playerConfig, (
+        player: player,
+        output: output,
+      )),
+    );
+    return .done;
+  }
+
+  bool _isPlayingAt(Duration position) {
+    final current = _videoPlayerController?.state.position ?? Duration.zero;
+    return ((current > Duration.zero ? current : _lastPosition) - position)
+            .abs() <
+        const Duration(seconds: 10);
+  }
+
+  /// To be done whenever other addresses are used from now on.
+  void _onNewSource(
+    DataSource source,
+    Future<void> Function(Duration position)? onPlayUrlExpired,
+    Future<bool> Function(Duration position, LoadProblem problem)? onProblem,
+  ) {
+    dataSource = source;
+    _onPlayUrlExpired = source is NetworkSource ? onPlayUrlExpired : null;
+    _playUrlDeadline = isLive || _onPlayUrlExpired == null
+        ? null
+        : VideoUtils.getPlayUrlDeadline([
+            source.videoSource,
+            source.audioSource,
+          ]);
+    _onProblem = source is NetworkSource && !isLive ? onProblem : null;
+    _stallDetector.reset();
+    _loadedUntil = null;
+    _failureTimer?.cancel();
+    _failureTimer = null;
+  }
+
   // 初始化资源
   Future<void> setDataSource(
     DataSource dataSource, {
@@ -887,23 +1050,61 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     int? rotate,
     Future<void> Function(Duration position)? onPlayUrlExpired,
     Future<bool> Function(Duration position, LoadProblem problem)? onProblem,
+    int? liveRoomId,
+    bool Function()? onFullScreen,
   }) async {
+    _onFullScreen = onFullScreen;
+    if (isLive == this.isLive &&
+        (isLive
+            ? liveRoomId != null && liveRoomId == _liveRoomId
+            : cid != null &&
+                  cid == this.cid &&
+                  _isPlayingAt(seekTo ?? .zero))) {
+      // Nothing changes but the addresses.
+      switch (await _handOver(
+        dataSource,
+        autoplay: autoplay,
+        onTakeOver: () => _onNewSource(dataSource, onPlayUrlExpired, onProblem),
+      )) {
+        case .done:
+          this.width = width;
+          this.height = height;
+          _volume = volume;
+          _rotate = rotate;
+          onInit?.call();
+          return;
+        case .cancelled:
+          return;
+        case .failed || .unsupported:
+      }
+    }
+    // Whoever is loading for the last one is too late.
+    _handoverId++;
     try {
       _processing = true;
       this.isLive = isLive;
-      _onPlayUrlExpired = dataSource is NetworkSource ? onPlayUrlExpired : null;
-      _playUrlDeadline = isLive || _onPlayUrlExpired == null
-          ? null
-          : VideoUtils.getPlayUrlDeadline([
-              dataSource.videoSource,
-              dataSource.audioSource,
-            ]);
-      _onProblem = dataSource is NetworkSource && !isLive ? onProblem : null;
-      _stallDetector.reset();
+      _liveRoomId = liveRoomId;
+      _volume = volume;
+      _rotate = rotate;
+      _onNewSource(dataSource, onPlayUrlExpired, onProblem);
+      _recorder.begin(
+        isLive
+            ? .live
+            : dataSource is FileSource
+            ? .local
+            : .video,
+        urls: [dataSource.videoSource, dataSource.audioSource],
+        autoplay: autoplay,
+        describe: () => {
+          if (superResolutionType.value != .disable)
+            'superResolution': superResolutionType.value.name,
+          if (frameInterpolation.value)
+            'interpolation': frameInterpolationBlocker ?? 'on',
+          'danmaku': enableShowDanmakuAdaptive.value,
+          if (onlyPlayAudio.value) 'onlyAudio': true,
+        },
+      );
       missingVideoDetector.reset();
-      _loadedUntil = null;
-      _failureTimer?.cancel();
-      _failureTimer = null;
       if (cid != this.cid) {
         _failures = 0;
         lastError = null;
@@ -912,7 +1113,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
       this.height = height;
-      this.dataSource = dataSource;
       _autoPlay = autoplay;
       // 初始化数据加载状态
       dataStatus.value = DataStatus.loading;
@@ -1024,13 +1224,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         setting.put(SettingBoxKey.superResolutionType, type.index);
       }
     }
+    final isOwn = pp == null;
     pp ??= _videoPlayerController!;
     if (type == SuperResolutionType.disable) {
       return pp.command(const ['change-list', 'glsl-shaders', 'clr', '']);
     }
     final shadersDirPath = await copyShadersToExternalDirectory;
     // It may be the player of somebody else by now.
-    if (pp != _videoPlayerController) return;
+    if (isOwn && pp != _videoPlayerController) return;
     return pp.command([
       'change-list',
       'glsl-shaders',
@@ -1072,22 +1273,27 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   Future<Player> _initPlayer() async {
     assert(_videoPlayerController == null);
-    final (:player, :output) = await SparePlayer.instance.take(_playerConfig);
+    final (:player, :output) = await _takePlayer();
+
+    assert(_videoController == null);
+    _videoController = output;
+
+    _startListeners(player);
+
+    return player;
+  }
+
+  Future<PlayerWithOutput> _takePlayer() async {
+    final value = await SparePlayer.instance.take(_playerConfig);
+    final player = value.player;
 
     // >100% 的音量走 af 增益+限幅，避免直接放大 mpv volume 导致削波
     await setVolumeCapped(
       player,
       PlatformUtils.isMobile ? Pref.playerVolume / 100 : volume.value,
     );
-
-    assert(_videoController == null);
-    _videoController = output;
-
     player.setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl);
-
-    _startListeners(player);
-
-    return player;
+    return value;
   }
 
   late final buffer = Pref.initBuffer(_playbackSpeed.value);
@@ -1119,6 +1325,23 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
     }
 
+    assert(!isLive || seekTo == null);
+    // The size of the next video is unknown yet.
+    if (Platform.isIOS) await _videoController?.setSize();
+    // It may belong to somebody else by now.
+    if (_videoPlayerController != player) return;
+    await player.open(
+      _createMedia(dataSource, seekTo, volume, rotate),
+      play: false,
+    );
+  }
+
+  Media _createMedia(
+    DataSource dataSource,
+    Duration? seekTo,
+    Volume? volume,
+    int? rotate,
+  ) {
     final Map<String, String> extras = {
       if (dataSource is FileSource)
         'cache': 'no'
@@ -1147,28 +1370,26 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       audioFilterExtras(volume, map: extras);
     }
 
-    assert(!isLive || seekTo == null);
-    // The size of the next video is unknown yet.
-    if (Platform.isIOS) await _videoController?.setSize();
-    // It may belong to somebody else by now.
-    if (_videoPlayerController != player) return;
-    await player.open(
-      Media(
-        video,
-        start: seekTo,
-        extras: extras.isEmpty ? null : extras,
-      ),
-      play: false,
+    return Media(
+      video,
+      start: seekTo,
+      extras: extras.isEmpty ? null : extras,
     );
   }
 
-  Future<void>? refreshPlayer() {
+  Future<void> refreshPlayer() async {
     if (dataSource is FileSource) {
-      return null;
+      return;
     }
     if (_isPlayUrlExpired) {
       return _refreshExpiredPlayUrl();
     }
+    final source = dataSource;
+    if (await _handOver(source) case .done || .cancelled) {
+      _stallDetector.reset();
+      return;
+    }
+    if (_playerCount == 0 || !identical(source, dataSource)) return;
     if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
       var media = ctr.current.last;
       if (!isLive) {
@@ -1179,7 +1400,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
       return ctr.open(media, play: true);
     }
-    return null;
   }
 
   // iOS: rendering no more than what can be seen
@@ -1383,6 +1603,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   void _startListeners(NativePlayer player) {
     assert(_subscriptions == null);
     _startIOSListeners(player);
+    _recorder.attach(player);
     final stream = player.stream;
     _subscriptions = [
       if (Platform.isIOS) ...[
@@ -1589,6 +1810,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _liveRetryTimer = null;
     _liveFailures = 0;
     _stopIOSListeners();
+    _recorder.detach();
     _stallDetector.reset();
     _failureTimer?.cancel();
     _failureTimer = null;
@@ -1605,6 +1827,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     danmakuController?.clear();
     _stallDetector.onJump();
+    _recorder.session?.onSeek();
     _lastPosition = position;
     try {
       await _videoPlayerController?.seek(position);
@@ -1924,6 +2147,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (isFullScreen.value == status) return;
 
     if (_fsProcessing) return;
+    if (status && (_onFullScreen?.call() ?? false)) return;
     _fsProcessing = true;
     this.isManualFS = isManualFS;
     try {
@@ -2106,6 +2330,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       WindowController.instance.window?.isAlwaysOnTop = false;
     }
 
+    _recorder.end();
     _removeListeners();
     _positionListeners.clear();
     _statusListeners.clear();
@@ -2284,4 +2509,53 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     Get.back();
   }
+}
+
+class _HandoverSide implements HandoverPlayer {
+  _HandoverSide(this._player, this._fallback, {this._output});
+
+  final NativePlayer _player;
+
+  /// mpv reports zero after a failed read.
+  final Duration Function() _fallback;
+  final VideoController? _output;
+  int _idleChecks = 0;
+
+  @override
+  Duration get position {
+    final position = _player.state.position;
+    return position > Duration.zero ? position : _fallback();
+  }
+
+  @override
+  bool get isMoving {
+    final state = _player.state;
+    return state.playing && !state.buffering && !state.completed;
+  }
+
+  @override
+  bool get isReady {
+    if (_output case final output? when output.rect.value?.isEmpty ?? true) {
+      return false;
+    }
+    if (_player.getProperty('seeking') != 'no') return false;
+    final cached = double.tryParse(
+      _player.getProperty('demuxer-cache-duration'),
+    );
+    return cached != null && cached >= 1 ||
+        _player.getProperty('demuxer-cache-idle') == 'yes';
+  }
+
+  /// It takes a moment until it begins to load.
+  @override
+  bool get hasFailed {
+    if (_player.getProperty('idle-active') != 'yes') {
+      _idleChecks = 0;
+      return false;
+    }
+    return ++_idleChecks > 25;
+  }
+
+  @override
+  Future<void> seek(Duration position) => _player.seek(position);
 }

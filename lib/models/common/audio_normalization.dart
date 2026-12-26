@@ -85,6 +85,7 @@ mixin AudioNormalizationMixin {
   }
 
   String? _alimiter;
+  Player? _limitedPlayer;
 
   /// mpv 的 volume 属性是三次方曲线（`gain = (volume / 100) ^ 3`），且这层
   /// 增益直接乘在 PCM 样值上：200% 就是 8 倍（+18dB），300% 是 27 倍
@@ -117,9 +118,10 @@ mixin AudioNormalizationMixin {
     } else {
       // 拖动音量时增益连续变化，重建滤镜链开销偏大，
       // 增益按 0.5dB 取整，值未变化时跳过
-      if (_alimiter != boost) {
+      if (_alimiter != boost || _limitedPlayer != player) {
         player.setProperty('af', boost);
         _alimiter = boost;
+        _limitedPlayer = player;
       }
       return player.setVolume(100);
     }

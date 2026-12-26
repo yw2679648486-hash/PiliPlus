@@ -478,6 +478,15 @@ abstract final class Pref {
   static bool get cdnSpeedTest =>
       _setting.get(SettingBoxKey.cdnSpeedTest, defaultValue: true);
 
+  static bool get showLineHints =>
+      _setting.get(SettingBoxKey.showLineHints, defaultValue: false);
+
+  static bool get enablePlayStats =>
+      _setting.get(SettingBoxKey.enablePlayStats, defaultValue: true);
+
+  static bool get preferSystemPlayer =>
+      _setting.get(SettingBoxKey.preferSystemPlayer, defaultValue: false);
+
   static bool get autoUpdate =>
       _setting.get(SettingBoxKey.autoUpdate, defaultValue: true);
 
@@ -913,6 +922,11 @@ abstract final class Pref {
       'cache': 'yes',
       'demuxer-max-bytes': (effectiveSizeMb * 0x100000).toStringAsFixed(0),
       'demuxer-max-back-bytes': '0',
+      // There is no more loaded than what the server sent ahead. Going on with
+      // one second after a stall would soon end in the next one.
+      'cache-pause-wait': '2',
+      // More time until a busy device is heard as a crack.
+      'audio-buffer': '0.5',
     };
     final sec = Pref.liveBufferSec;
     if (sec > 0) {
