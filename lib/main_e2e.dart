@@ -43,7 +43,7 @@ void main() {
   };
   app.main();
   unawaited(
-    _all().catchError((Object e, StackTrace s) {
+    _systemOnly().catchError((Object e, StackTrace s) {
       e2e('CRASH $e $s'.replaceAll('\n', ' '));
       e2e('=== DONE');
     }),
@@ -312,6 +312,62 @@ Future<void> _all() async {
 }
 
 const _isFull = true;
+
+Future<void> _systemOnly() async {
+  WidgetsBinding.instance.addPersistentFrameCallback((_) => _frames++);
+  await _wait(4000);
+  _logErrors();
+  await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
+  await GStorage.setting.put(SettingBoxKey.continuePlayInBackground, true);
+  final hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  final list = ((hot as Success).response as List)
+      .where((e) => (e.duration as int) > 200 && e.redirectUrl == null)
+      .toList();
+  for (var i = 0; i < 4; i++) {
+    if (i == 2) {
+      // Not live any more: only its dialog is closed, the page stays below.
+      PageUtils.toLiveRoom(27672448);
+      await _wait(5000);
+      Get.back();
+      await _wait(2000);
+    }
+    e2e('--- SYSTEM $i ${list[i].bvid} live=${PlPlayerController.instance?.isLive}');
+    await _open(list[i]);
+    e2e(_state);
+    final watch = Stopwatch()..start();
+    final done = VideoDetailController.e2e!.openSystemPlayer(
+      Get.context!,
+      'test',
+    );
+    unawaited(
+      done.then(
+        (_) => e2e('SYSTEM $i done'),
+        onError: (Object e, StackTrace s) =>
+            e2e('SYSTEM $i ERROR $e $s'.replaceAll('\n', ' ')),
+      ),
+    );
+    int? page;
+    final isPlaying = await _until(() {
+      final v = _findSystemPage()?.player.state.value;
+      if (v != null) page ??= watch.elapsedMilliseconds;
+      return v != null && v.isReady && v.isPlaying;
+    });
+    e2e('SYSTEM $i page=$page ms playing=$isPlaying ${watch.elapsedMilliseconds} ms');
+    await _wait(4000);
+    final s = _findSystemPage();
+    if (s != null) {
+      e2e(_systemState(s));
+      if (i == 1) await _away('system', () => _systemState(s));
+      final didPop = await Navigator.of(s.context).maybePop();
+      await _wait(3000);
+      e2e('SYSTEM $i back pop=$didPop $_state');
+    }
+    Get.until((route) => route.isFirst);
+    await _wait(2500);
+    e2e('SYSTEM $i left, instance=${PlPlayerController.instance != null}');
+  }
+  e2e('=== DONE');
+}
 
 int? _lastHandle;
 

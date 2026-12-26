@@ -992,6 +992,7 @@ class VideoDetailController extends GetxController
   /// Goes on with the player of the system until the user returns.
   Future<void> openSystemPlayer(BuildContext context, String title) async {
     final source = systemPlayerSource;
+    e2eLog('E2E SYSTEM source=${source != null}');
     if (source == null) {
       SmartDialog.showToast('系统播放器放不了这个视频，可以换一种解码格式再试');
       return;
@@ -999,6 +1000,7 @@ class VideoDetailController extends GetxController
     final cid = this.cid.value;
     final position = plPlayerController.position.value;
     await plPlayerController.pause(isInterrupt: true);
+    e2eLog('E2E SYSTEM paused, mounted=${context.mounted}');
     if (!context.mounted) return;
     final result = await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<Duration>(
@@ -1011,6 +1013,7 @@ class VideoDetailController extends GetxController
         ),
       ),
     );
+    e2eLog('E2E SYSTEM popped result=$result closed=$isClosed');
     if (isClosed || result == null || cid != this.cid.value) return;
     await plPlayerController.seekTo(result);
     await plPlayerController.play();
