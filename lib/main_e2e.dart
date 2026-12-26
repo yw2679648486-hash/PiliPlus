@@ -19,6 +19,8 @@ import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart' show debugOnProfilePaint;
+import 'package:flutter/scheduler.dart' show debugPrintScheduleFrameStacks;
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart' show Player;
@@ -144,8 +146,67 @@ LiveHeaderControl? _findLiveHeader() {
 int _frames = 0;
 
 /// How often the interface is built and drawn again, the video not included.
+/// Who is rebuilt and painted, and who asks for the frames.
+Future<void> _findCulprits(String title) async {
+  final built = <String, int>{};
+  final painted = <String, int>{};
+  final asked = <String, int>{};
+  void add(Map<String, int> map, String key) =>
+      map[key] = (map[key] ?? 0) + 1;
+  String chain(Element e) => e.debugGetCreatorChain(14).replaceAll('\n', ' ');
+
+  final oldPrint = debugPrint;
+  debugOnRebuildDirtyWidget = (e, _) => add(built, chain(e));
+  debugOnProfilePaint = (o) {
+    final creator = o.debugCreator;
+    add(painted, creator is DebugCreator ? chain(creator.element) : '$o');
+  };
+  debugPrint = (text, {wrapWidth}) {
+    if (text != null && text.contains('scheduleFrame() called')) return;
+    if (text != null && text.startsWith('#')) {
+      _stack.add(text);
+      return;
+    }
+    oldPrint(text, wrapWidth: wrapWidth);
+  };
+  debugPrintScheduleFrameStacks = true;
+  final frames = _frames;
+  await _wait(3000);
+  debugPrintScheduleFrameStacks = false;
+  debugPrint = oldPrint;
+  debugOnProfilePaint = null;
+  debugOnRebuildDirtyWidget = null;
+
+  for (final line in _stack) {
+    for (final part in line.split('\n')) {
+      if (part.contains('package:PiliPlus') ||
+          part.contains('Ticker') ||
+          part.contains('markNeeds') ||
+          part.contains('image_stream')) {
+        add(asked, part.replaceFirst(RegExp(r'^#\d+\s+'), ''));
+      }
+    }
+  }
+  _stack.clear();
+  e2e('WHO $title: ${_frames - frames} frames in 3 s');
+  for (final (name, map) in [
+    ('built', built),
+    ('painted', painted),
+    ('asked', asked),
+  ]) {
+    final top = map.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    for (final e in top.take(name == 'asked' ? 8 : 5)) {
+      e2e('  $name ${e.value}x ${e.key}');
+    }
+  }
+}
+
+final _stack = <String>[];
+
 Future<void> _countFrames(String title) async {
   await _wait(1500);
+  await _findCulprits(title);
   final before = _frames;
   final watch = Stopwatch()..start();
   await _wait(6000);
@@ -184,6 +245,7 @@ Future<void> _all() async {
   final list = (hot as Success).response as List;
 
   e2e('=== FRAMES');
+  await _countFrames('home');
   // One that doesn't end meanwhile.
   await _open(list.firstWhere((e) => (e.duration as int) > 300));
   final pl = PlPlayerController.instance!;
@@ -243,8 +305,11 @@ Future<void> _all() async {
     Get.back();
     await _wait(1500);
   }
-  await _run();
+  if (_isFull) await _run();
+  e2e('=== DONE');
 }
+
+const _isFull = false;
 
 int? _lastHandle;
 
