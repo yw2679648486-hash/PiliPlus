@@ -59,6 +59,28 @@ jobs:
           key: ${{ steps.mpv.outputs.cache-primary-key }}
 
       - name: Setup flutter
+        id: flutter1
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+
+      - name: Setup flutter, try 2
+        id: flutter2
+        if: steps.flutter1.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+
+      - name: Setup flutter, try 3
+        id: flutter3
+        if: steps.flutter2.outcome == 'failure'
+        timeout-minutes: 20
         uses: subosito/flutter-action@v2
         with:
           channel: stable
