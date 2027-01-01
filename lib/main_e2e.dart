@@ -12,6 +12,7 @@ import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/main.dart' as app;
 import 'package:PiliPlus/pages/live_room/widgets/header_control.dart';
 import 'package:PiliPlus/pages/system_player/view.dart';
+import 'package:PiliPlus/pages/system_player/widgets/controls.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/plugin/system_player/hls_server.dart';
 import 'package:PiliPlus/services/play_stats/play_stats.dart';
@@ -25,6 +26,8 @@ import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter/foundation.dart';
 // ignore: undefined_shown_name
 import 'package:flutter/rendering.dart' show debugOnProfilePaint, debugFailedChecks;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show Slider;
 import 'package:flutter/scheduler.dart' show debugPrintScheduleFrameStacks;
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
@@ -47,7 +50,7 @@ void main() {
   };
   app.main();
   unawaited(
-    _renewal().catchError((Object e, StackTrace s) {
+    _system().catchError((Object e, StackTrace s) {
       e2e('CRASH $e $s'.replaceAll('\n', ' '));
       e2e('=== DONE');
     }),
@@ -606,6 +609,116 @@ Future<void> _switches() async {
 }
 
 /// Only what was changed last.
+Rect? _rect(bool Function(Widget) test) {
+  Rect? result;
+  void visit(Element e) {
+    if (result == null && test(e.widget)) {
+      if (e.renderObject case final RenderBox box when box.hasSize) {
+        result = box.localToGlobal(Offset.zero) & box.size;
+      }
+    }
+    e.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(visit);
+  return result;
+}
+
+int _pointer = 900;
+Future<void> _tap(Offset at) async {
+  final id = _pointer++;
+  GestureBinding.instance.handlePointerEvent(
+    PointerDownEvent(pointer: id, position: at),
+  );
+  await _wait(60);
+  GestureBinding.instance.handlePointerEvent(
+    PointerUpEvent(pointer: id, position: at),
+  );
+}
+
+Rect? _button(String tooltip) =>
+    _rect((w) => w is Tooltip && w.message == tooltip);
+
+Future<void> _system() async {
+  await _wait(4000);
+  _logErrors();
+  final start = File('${Directory.systemTemp.path}/pacing.start')
+    ..writeAsStringSync('');
+  final result = File('${Directory.systemTemp.path}/pacing.txt');
+  await _until(result.existsSync, 90);
+  e2e(result.existsSync() ? result.readAsStringSync() : 'NO PACING RESULT');
+  start.deleteSync();
+  await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
+  var hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  for (var i = 0; i < 20 && hot is! Success; i++) {
+    await _wait(3000);
+    hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
+  }
+  final list = ((hot as Success).response as List)
+      .where((e) => (e.duration as int) > 300 && e.redirectUrl == null)
+      .toList();
+  await _open(list[0]);
+  final pl = PlPlayerController.instance!;
+  e2e('before $_short');
+  Size view() {
+    final v = WidgetsBinding.instance.platformDispatcher.views.first;
+    return v.physicalSize / v.devicePixelRatio;
+  }
+
+  void log(String name) => e2e(
+    'LAYOUT $name screen=${view()} controls=${_rect((w) => w is SystemPlayerControls)} '
+    'slider=${_rect((w) => w is Slider)} back=${_button('返回')}',
+  );
+  // From the menu, then instead of the full screen.
+  for (final isDefault in [false, true]) {
+    await GStorage.setting.put(SettingBoxKey.preferSystemPlayer, isDefault);
+    if (isDefault) {
+      unawaited(pl.triggerFullScreen());
+    } else {
+      final detail = Get.find<VideoDetailController>(
+        tag: Get.arguments['heroTag'],
+      );
+      unawaited(detail.openSystemPlayer(Get.context!, 'Title'));
+    }
+    await _until(() {
+      final v = _findSystemPage()?.player.state.value;
+      return v != null && v.isReady && v.isPlaying && !v.isBuffering;
+    });
+    await _wait(1500);
+    log('open default=$isDefault');
+    e2e('system ${_systemState(_findSystemPage()!)}');
+    for (var i = 0; i < 2; i++) {
+      // The bars hide by themselves.
+      if (_button('返回') == null) {
+        await _tap(view().center(Offset.zero));
+        await _wait(600);
+      }
+      final button = _button('竖屏') ?? _button('横屏');
+      if (button == null) {
+        e2e('NO ROTATE BUTTON');
+        break;
+      }
+      await _tap(button.center);
+      await _wait(3000);
+      if (_button('返回') == null) await _tap(view().center(Offset.zero));
+      await _wait(600);
+      log('rotated $i');
+      await _wait(2500);
+    }
+    if (_button('返回') == null) {
+      await _tap(view().center(Offset.zero));
+      await _wait(600);
+    }
+    await _tap(_button('返回')!.center);
+    final isClosed = await _until(() => _findSystemPage() == null, 15);
+    await _wait(4000);
+    e2e('BACK closed=$isClosed screen=${view()} $_short');
+  }
+  Get.until((route) => route.isFirst);
+  await _wait(2000);
+  e2e('=== DONE');
+}
+
 Future<void> _renewal() async {
   await _wait(4000);
   _logErrors();

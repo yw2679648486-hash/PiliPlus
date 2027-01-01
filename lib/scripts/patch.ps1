@@ -266,6 +266,10 @@ if ($platform.ToLower() -eq "ios") {
         throw "$LASTEXITCODE"
     }
     Copy-Item "$env:GITHUB_WORKSPACE/lib/scripts/media_kit/*.swift" "media_kit_video/ios/Classes/plugin/"
+    $Plugin = "media_kit_video/common/darwin/Classes/plugin/MediaKitVideoPlugin.swift"
+    $Text = (Get-Content $Plugin -Raw) -replace '(public static func register\([^)]*\) \{)', "`$1`n    PacingTest.schedule()"
+    if ($Text -notmatch 'PacingTest') { throw "no hook" }
+    Set-Content -NoNewline $Plugin $Text
     Pop-Location
 }
 
