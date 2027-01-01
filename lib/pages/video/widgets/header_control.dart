@@ -705,20 +705,23 @@ class HeaderControlState extends State<HeaderControl>
     String? line,
   }) async {
     final controller = PlPlayerController.instance;
-    final (nowPlaying, frameProcessors, interpolation, cpu) = await (
+    final (nowPlaying, frameProcessors, frames, cpu) = await (
       IOSDeviceState.nowPlayingInfo(),
       IOSDeviceState.frameProcessorInfo(),
-      controller == null || !Platform.isIOS
-          ? Future<String?>.value()
-          : !controller.frameInterpolation.value
-          ? Future.value('未开启')
-          : switch (controller.frameInterpolationBlocker) {
-              final reason? => Future.value('已暂停：$reason'),
-              _ => FrameInterpolation.status(player.handle),
-            },
+      Platform.isIOS
+          ? FrameInterpolation.info(player.handle)
+          : Future<Map?>.value(),
       measureCpuUsage(),
     ).wait;
     if (!context.mounted) return;
+    final interpolation = controller == null || !Platform.isIOS
+        ? null
+        : !controller.frameInterpolation.value
+        ? '未开启'
+        : switch (controller.frameInterpolationBlocker) {
+            final reason? => '已暂停：$reason',
+            _ => FrameInterpolation.describe(frames),
+          };
     final hwdec = switch (player.getProperty('hwdec-current')) {
       '' => '没有画面',
       'no' => '软件解码',
@@ -734,6 +737,8 @@ class HeaderControlState extends State<HeaderControl>
       '视频帧率：${player.getProperty('container-fps')}',
       '丢帧：解码 ${player.getProperty('decoder-frame-drop-count')}，'
           '输出 ${player.getProperty('frame-drop-count')}',
+      if (FrameInterpolation.describeEvenness(frames) case final evenness?)
+        '画面节奏：$evenness',
       if (controller?.missingVideoDetector.restarts case final restarts?
           when restarts > 0)
         '画面没出来，已自动重开 $restarts 次',

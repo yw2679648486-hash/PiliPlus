@@ -86,6 +86,9 @@ class PlaySession {
   int? _lastSample;
   int _droppedBefore = 0;
   int _dropped = 0;
+  final _uneven = _Range();
+  final _unpaced = _Range();
+  final _irregular = _Range();
   int? _batteryStart, _batteryEnd, _batteryStartAt, _batteryEndAt;
 
   int get _now => _clock() - _begin;
@@ -193,6 +196,17 @@ class PlaySession {
   }
 
   /// To be called regularly while it is playing.
+  /// See `FrameInterpolation.evenness`.
+  void onEvenness({
+    required double unpaced,
+    required double paced,
+    required double irregular,
+  }) {
+    _unpaced.add(unpaced);
+    _uneven.add(paced);
+    _irregular.add(irregular);
+  }
+
   void onSample({
     double? cpu,
     double? buffered,
@@ -263,6 +277,9 @@ class PlaySession {
         if (_underruns[e]! > 0) 'underrun.${e.name}': _underruns[e],
       if (_timeJumps > 0) 'timestampJumps': _timeJumps,
       if (_dropped > 0) 'dropped': _dropped,
+      'uneven': ?_uneven.toJson(),
+      'unpaced': ?_unpaced.toJson(),
+      'irregular': ?_irregular.toJson(),
       'cpu': ?_cpu.toJson(),
       'buffer': ?_buffer.toJson(),
       'memory': ?_memory.toJson(),

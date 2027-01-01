@@ -107,11 +107,15 @@ void main() {
       ..onSample(cpu: 40, buffered: 2, thermal: 1, dropped: 5)
       // Another player.
       ..onSample(dropped: 1)
+      ..onEvenness(unpaced: 40, paced: 0, irregular: 2)
       ..onBattery(78);
     final json = session.toJson();
     expect(json['cpu'], [20, 30, 40]);
     expect(json['buffer'], [2, 5, 8]);
     expect(json['dropped'], 6);
+    expect(json['unpaced'], [40, 40, 40]);
+    expect(json['uneven'], [0, 0, 0]);
+    expect(json['irregular'], [2, 2, 2]);
     expect(json['thermal'], {'0': 0, '1': 600});
     expect(json['battery'], [80, 78, 600]);
     session.onBattery(null);
