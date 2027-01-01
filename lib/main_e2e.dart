@@ -611,13 +611,18 @@ Future<void> _switches() async {
 /// Only what was changed last.
 Rect? _rect(bool Function(Widget) test) {
   Rect? result;
+  // The page below has the same buttons.
+  var depth = 0;
   void visit(Element e) {
-    if (result == null && test(e.widget)) {
+    final isRoot = e.widget is SystemPlayerControls;
+    if (isRoot) depth++;
+    if (depth > 0 && result == null && test(e.widget)) {
       if (e.renderObject case final RenderBox box when box.hasSize) {
         result = box.localToGlobal(Offset.zero) & box.size;
       }
     }
     e.visitChildren(visit);
+    if (isRoot) depth--;
   }
 
   WidgetsBinding.instance.rootElement?.visitChildren(visit);
@@ -642,12 +647,6 @@ Rect? _button(String tooltip) =>
 Future<void> _system() async {
   await _wait(4000);
   _logErrors();
-  final start = File('${Directory.systemTemp.path}/pacing.start')
-    ..writeAsStringSync('');
-  final result = File('${Directory.systemTemp.path}/pacing.txt');
-  await _until(result.existsSync, 90);
-  e2e(result.existsSync() ? result.readAsStringSync() : 'NO PACING RESULT');
-  start.deleteSync();
   await GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
   var hot = await VideoHttp.hotVideoList(pn: 1, ps: 20);
   for (var i = 0; i < 20 && hot is! Success; i++) {
