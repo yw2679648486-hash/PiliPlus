@@ -27,7 +27,7 @@ import 'package:flutter/foundation.dart';
 // ignore: undefined_shown_name
 import 'package:flutter/rendering.dart' show debugOnProfilePaint, debugFailedChecks;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart' show Slider;
+import 'package:material_ui/material_ui.dart' show Slider, Tooltip;
 import 'package:flutter/scheduler.dart' show debugPrintScheduleFrameStacks;
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
