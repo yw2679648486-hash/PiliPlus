@@ -269,7 +269,7 @@ if ($platform.ToLower() -eq "ios") {
     $Plugin = "media_kit_video/common/darwin/Classes/plugin/MediaKitVideoPlugin.swift"
     $Text = (Get-Content $Plugin -Raw) -replace '(public static func register\([^)]*\) \{)', "`$1`n    PacingTest.schedule()"
     if ($Text -notmatch 'PacingTest') { throw "no hook" }
-    Set-Content -NoNewline $Plugin $Text
+    [IO.File]::WriteAllText((Resolve-Path $Plugin).Path, $Text)
     Pop-Location
 }
 
