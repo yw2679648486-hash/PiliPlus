@@ -7,6 +7,7 @@ import 'package:PiliPlus/services/play_stats/play_stats.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/ios/cpu_usage.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
+import 'package:PiliPlus/utils/ios/frame_interpolation.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
@@ -162,6 +163,17 @@ class PlayRecorder with WidgetsBindingObserver {
       thermal: IOSDeviceState.thermal.index,
       dropped: read('decoder-frame-drop-count') + read('frame-drop-count'),
     );
+    if (Platform.isIOS) {
+      FrameInterpolation.info(player.handle).then((info) {
+        if (FrameInterpolation.evenness(info) case final values?) {
+          session.onEvenness(
+            unpaced: values.unpaced,
+            paced: values.paced,
+            irregular: values.irregular,
+          );
+        }
+      });
+    }
     if (_ticks++ % _batteryEvery == 0) {
       if (_ticks == 1) _readMedia();
       IOSDeviceState.playbackStatus().then((status) {

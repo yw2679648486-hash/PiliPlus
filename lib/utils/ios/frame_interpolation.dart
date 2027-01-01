@@ -43,22 +43,44 @@ abstract final class FrameInterpolation {
     }
   }
 
-  static Future<String> status(int handle) async {
+  /// Also tells how evenly frames are shown, with or without interpolation.
+  static Future<Map?> info(int handle) async {
     try {
-      return describe(
-        await _channel.invokeMethod<Map>(
-          'VideoOutputManager.FrameInterpolationInfo',
-          {'handle': handle.toString()},
-        ),
+      return await _channel.invokeMethod<Map>(
+        'VideoOutputManager.FrameInterpolationInfo',
+        {'handle': handle.toString()},
       );
     } catch (e) {
-      return '$e';
+      if (kDebugMode) debugPrint('FrameInterpolation: $e');
+      return null;
     }
   }
 
-  @visibleForTesting
+  /// Of the last 100 frames or so, in percent: those that would have been on
+  /// the screen for too long or too short, those that were, and those that came
+  /// at another time than expected.
+  static ({double unpaced, double paced, double irregular})? evenness(
+    Map? info,
+  ) {
+    if (info?['paced'] is! num) return null;
+    double read(String key) => (info![key] as num? ?? 0) * 100;
+    return (
+      unpaced: read('unpaced'),
+      paced: read('paced'),
+      irregular: read('irregular'),
+    );
+  }
+
+  static String? describeEvenness(Map? info) {
+    final values = evenness(info);
+    if (values == null) return null;
+    return '${values.paced.round()}% 的帧长短不一'
+        '（校准前 ${values.unpaced.round()}%），'
+        '${values.irregular.round()}% 没按时到';
+  }
+
   static String describe(Map? info) {
-    if (info == null) return '未运行';
+    if (info == null || info['state'] == 'off') return '未运行';
     final size = '${info['width']}x${info['height']}';
     final latency = ((info['latency'] as num? ?? 0) * 1000).round();
     final count =

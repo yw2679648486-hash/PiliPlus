@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:PiliPlus/pages/danmaku/controller.dart';
 import 'package:PiliPlus/pages/danmaku/danmaku_model.dart';
 import 'package:PiliPlus/pages/danmaku/view.dart' show addDanmakuElems;
+import 'package:PiliPlus/pages/system_player/widgets/controls.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
@@ -14,7 +14,6 @@ import 'package:PiliPlus/services/play_stats/play_session.dart';
 import 'package:PiliPlus/services/play_stats/play_stats.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
-import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/ios/cpu_usage.dart';
 import 'package:PiliPlus/utils/ios/device_state.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -76,7 +75,7 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
   bool _isLeaving = false;
   Timer? _hideTimer;
   Timer? _infoTimer;
-  double? _dragging;
+  bool _isDragging = false;
   double _rate = 1;
 
   static const _maxRenewals = 3;
@@ -96,8 +95,10 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
   void initState() {
     super.initState();
     final video = widget.source.video;
-    if ((video.width ?? 16) >= (video.height ?? 9)) {
-      landscapeLeftMode();
+    if (!widget.playerController.isFullScreen.value) {
+      // To compare the players it starts like the page below, and turns with
+      // the device.
+      widget.isDefault && _isWide ? landscapeRightMode() : fullMode();
     }
     hideSystemBar();
     // Buttons of the headset or the lock screen still belong to that one.
@@ -296,7 +297,7 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
   void _scheduleHide() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted && _dragging == null && player.state.value.isPlaying) {
+      if (mounted && !_isDragging && player.state.value.isPlaying) {
         setState(() => _showControls = false);
       }
     });
@@ -321,11 +322,26 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
     );
   }
 
+  bool get _isWide {
+    final video = widget.source.video;
+    return (video.width ?? 16) >= (video.height ?? 9);
+  }
+
+  void _rotate() {
+    MediaQuery.orientationOf(context) == .landscape
+        ? portraitUpMode()
+        : landscapeRightMode();
+    _scheduleHide();
+  }
+
   void _leave() {
     if (_isLeaving) return;
     _isLeaving = true;
     final controller = widget.playerController;
-    if (!controller.isFullScreen.value) {
+    if (controller.isFullScreen.value) {
+      // It may have been rotated here.
+      _isWide ? landscapeRightMode() : portraitUpMode();
+    } else {
       if (!controller.removeSafeArea) showSystemBar();
       controller.horizontalScreen ? fullMode() : portraitUpMode();
     }
@@ -370,10 +386,25 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
                   ),
                 ),
               Center(child: _buildState()),
-              if (_showControls) ...[
-                Align(alignment: .topCenter, child: _buildTop()),
-                Align(alignment: .bottomCenter, child: _buildBottom()),
-              ],
+              if (_showControls)
+                SystemPlayerControls(
+                  title: widget.title,
+                  state: player.state,
+                  position: player.position,
+                  rate: _rate,
+                  isInfoShown: _showInfo,
+                  onBack: _leave,
+                  onPlayOrPause: _playOrPause,
+                  onSeek: _seek,
+                  onDragging: (isDragging) {
+                    _isDragging = isDragging;
+                    if (!isDragging) _scheduleHide();
+                  },
+                  onRate: _setRate,
+                  onPip: player.togglePip,
+                  onInfo: () => setState(() => _showInfo = !_showInfo),
+                  onRotate: _rotate,
+                ),
             ],
           ),
         ),
@@ -412,110 +443,6 @@ class SystemPlayerPageState extends State<SystemPlayerPage> {
       }
       return const SizedBox.shrink();
     },
-  );
-
-  Widget _buildTop() => ColoredBox(
-    color: Colors.black38,
-    child: SafeArea(
-      bottom: false,
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: '返回',
-            onPressed: _leave,
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-          ),
-          Expanded(
-            child: Text(
-              widget.title,
-              maxLines: 1,
-              overflow: .ellipsis,
-              style: const TextStyle(color: Colors.white),
-            ),
-          ),
-          PopupMenuButton<double>(
-            tooltip: '倍速',
-            initialValue: _rate,
-            onSelected: _setRate,
-            itemBuilder: (_) => [
-              for (final rate in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
-                PopupMenuItem(value: rate, child: Text('${rate}x')),
-            ],
-            child: Padding(
-              padding: const .all(12),
-              child: Text(
-                '${_rate}x',
-                style: const TextStyle(color: Colors.white),
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: '画中画',
-            onPressed: player.togglePip,
-            icon: const Icon(Icons.picture_in_picture_alt, color: Colors.white),
-          ),
-          IconButton(
-            tooltip: '播放数据',
-            onPressed: () => setState(() => _showInfo = !_showInfo),
-            icon: Icon(
-              _showInfo ? Icons.info : Icons.info_outline,
-              color: Colors.white,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _buildBottom() => ColoredBox(
-    color: Colors.black38,
-    child: SafeArea(
-      top: false,
-      child: ListenableBuilder(
-        listenable: Listenable.merge([player.position, player.state]),
-        builder: (_, _) {
-          final state = player.state.value;
-          final total = state.duration.inMilliseconds.toDouble();
-          final position = math.min(
-            _dragging ?? player.position.value.inMilliseconds.toDouble(),
-            total,
-          );
-          String format(double ms) => DurationUtils.formatDuration(
-            ms ~/ Duration.millisecondsPerSecond,
-          );
-          return Row(
-            children: [
-              IconButton(
-                tooltip: state.isPlaying ? '暂停' : '播放',
-                onPressed: _playOrPause,
-                icon: Icon(
-                  state.isPlaying ? Icons.pause : Icons.play_arrow,
-                  color: Colors.white,
-                ),
-              ),
-              Text(
-                '${format(position)} / ${format(total)}',
-                style: const TextStyle(fontSize: 12, color: Colors.white),
-              ),
-              Expanded(
-                child: Slider(
-                  max: math.max(total, 1),
-                  value: position,
-                  onChanged: total == 0
-                      ? null
-                      : (value) => setState(() => _dragging = value),
-                  onChangeEnd: (value) {
-                    _seek(Duration(milliseconds: value.round()));
-                    setState(() => _dragging = null);
-                    _scheduleHide();
-                  },
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    ),
   );
 
   void _playOrPause() {

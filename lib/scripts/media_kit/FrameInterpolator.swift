@@ -18,13 +18,11 @@ protocol InterpolationSession: AnyObject {
   func end()
 }
 
-/// Doubles the frame rate of 20-45 fps videos.
+/// Shows frames evenly, and doubles the frame rate of 20-45 fps videos if
+/// interpolation is turned on.
 ///
 /// The frame between two others can only be computed once the second is there,
-/// so frames are shown a little late, and the sound is delayed as much.
-///
-/// All frames go through here while interpolation is turned on, including those
-/// of videos that can't be interpolated, which are shown right away.
+/// so frames are shown a little late then, and the sound is delayed as much.
 final class FrameInterpolator: NSObject {
   typealias SessionFactory = (_ width: Int, _ height: Int) throws ->
     InterpolationSession
@@ -45,6 +43,9 @@ final class FrameInterpolator: NSObject {
     let time: Double
     let buffer: CVPixelBuffer
     let release: (() -> Void)?
+    /// When it was rendered, and whether that was expected. `nil` if it isn't
+    /// part of the video.
+    var ready: (at: Double, isNext: Bool)?
 
     var isInterpolated: Bool { return release == nil }
   }
@@ -82,8 +83,15 @@ final class FrameInterpolator: NSObject {
 
   // The main thread.
   private var displayLink: CADisplayLink?
+  private var pacing = FramePacing()
+  private var isRefreshFast = false
 
-  private let makeSession: SessionFactory
+  // Protected by `lock`.
+  private var evenness = FrameEvenness()
+  private var needsFastRefresh = false
+
+  /// `nil` if frames are only shown evenly.
+  private let makeSession: SessionFactory?
   private let onPresent: () -> Void
   private let onDelayChanged: (Double) -> Void
   private let sessionQueue = DispatchQueue(
@@ -91,9 +99,9 @@ final class FrameInterpolator: NSObject {
 
   /// `onPresent` is called on the main thread when `current` changed.
   init(
-    makeSession: @escaping SessionFactory,
+    makeSession: SessionFactory?,
     onPresent: @escaping () -> Void,
-    onDelayChanged: @escaping (Double) -> Void
+    onDelayChanged: @escaping (Double) -> Void = { _ in }
   ) {
     self.makeSession = makeSession
     self.onPresent = onPresent
@@ -108,6 +116,8 @@ final class FrameInterpolator: NSObject {
       name: UIApplication.willEnterForegroundNotification, object: nil)
   }
 
+  var isInterpolating: Bool { return makeSession != nil }
+
   /// The frame to show.
   var current: CVPixelBuffer? {
     return locked { displayed?.buffer }
@@ -121,7 +131,14 @@ final class FrameInterpolator: NSObject {
         "interpolated": interpolated,
         "missed": totalMissed,
         "latency": latency,
+        "unpaced": evenness.unpaced,
+        "paced": evenness.paced,
+        "irregular": evenness.irregular,
       ]
+      guard isInterpolating else {
+        info["state"] = "off"
+        return info
+      }
       switch state {
       case .idle: info["state"] = "idle"
       case .preparing: info["state"] = "preparing"
@@ -158,6 +175,7 @@ final class FrameInterpolator: NSObject {
       height: CVPixelBufferGetHeight(buffer)
     )
     updateDelay(isInterpolating: session != nil)
+    updateRefresh(isInterpolating: session != nil)
 
     let next = session?.prepare(buffer)
     if let session = session, let next = next, let previous = previous,
@@ -169,12 +187,22 @@ final class FrameInterpolator: NSObject {
     previous = next
 
     lastTime = max(time + delay, lastTime)
-    enqueue(Entry(time: lastTime, buffer: buffer, release: release))
+    enqueue(
+      Entry(
+        time: lastTime, buffer: buffer, release: release,
+        ready: (now + delay, isNext)))
+  }
+
+  /// Shows what is waiting if there is nothing left to render to. Not to be
+  /// called on the main thread.
+  func flush() {
+    DispatchQueue.main.sync { presentAll() }
   }
 
   /// The session, if the video needs it and it is ready.
   private func usableSession(width: Int, height: Int) -> InterpolationSession? {
-    guard let period = clock.period, FrameInterpolator.periods.contains(period)
+    guard isInterpolating, let period = clock.period,
+      FrameInterpolator.periods.contains(period)
     else { return nil }
     return locked {
       if isInBackground || isInvalidated { return nil }
@@ -193,8 +221,23 @@ final class FrameInterpolator: NSObject {
     }
   }
 
+  private var isRestarting: Bool {
+    if isInBackground || clock.period == nil { return false }
+    if case .preparing = state { return true }
+    return false
+  }
+
+  private func updateRefresh(isInterpolating: Bool) {
+    guard let period = clock.period else { return }
+    let interval = isInterpolating ? period / 2 : period
+    let isFast = FramePacing.refreshes(in: interval, of: 1.0 / 60) == nil
+    locked { needsFastRefresh = isFast }
+  }
+
   private func updateDelay(isInterpolating: Bool) {
     var newDelay = 0.0
+    // It is about to go on, the sound would only be moved back and forth.
+    if !isInterpolating, delay > 0, locked({ isRestarting }) { return }
     if isInterpolating, let period = clock.period {
       newDelay = period / 2 + FrameInterpolator.budget
       // The sound would have to be adjusted all the time.
@@ -250,6 +293,7 @@ final class FrameInterpolator: NSObject {
   // MARK: Session, with the lock held
 
   private func startSession() {
+    guard let makeSession = makeSession else { return }
     state = .preparing
     generation += 1
     isBusy = false
@@ -258,7 +302,7 @@ final class FrameInterpolator: NSObject {
     let generation = self.generation
     let (width, height) = size
     // Loading the model takes longer than a frame.
-    sessionQueue.async { [weak self, makeSession] in
+    sessionQueue.async { [weak self] in
       let result = Result { try makeSession(width, height) }
       guard let self = self else {
         (try? result.get())?.end()
@@ -325,19 +369,16 @@ final class FrameInterpolator: NSObject {
   // MARK: Presentation
 
   private func enqueue(_ entry: Entry) {
-    // `nil` if it has to wait.
-    let limit: Double? = locked {
+    // The display link stops in the background, Picture in Picture goes on.
+    let isInBackground: Bool = locked {
       // A frame in between is ready after the one that follows it was queued.
       let index = queue.firstIndex { $0.time > entry.time } ?? queue.count
       queue.insert(entry, at: index)
-      // The display link stops there, Picture in Picture goes on.
-      if isInBackground { return .infinity }
-      let soon = CACurrentMediaTime() + 0.002
-      return queue.count == 1 && entry.time <= soon ? soon : nil
+      return self.isInBackground
     }
     DispatchQueue.main.async { [weak self] in
-      if let limit = limit {
-        self?.present(until: limit)
+      if isInBackground {
+        self?.presentAll()
       } else {
         self?.startDisplayLink()
       }
@@ -353,21 +394,54 @@ final class FrameInterpolator: NSObject {
       link.add(to: .main, forMode: .common)
       displayLink = link
     }
+    setRefreshRate()
     displayLink?.isPaused = false
   }
 
+  /// 24 and 25 fps don't fit 60 Hz, which is what a phone uses by default.
+  private func setRefreshRate() {
+    let isFast = locked { needsFastRefresh }
+    guard isFast != isRefreshFast else { return }
+    isRefreshFast = isFast
+    let maxRate = Float(UIScreen.main.maximumFramesPerSecond)
+    guard #available(iOS 15.0, *), maxRate > 60 else { return }
+    displayLink?.preferredFrameRateRange =
+      isFast
+      ? CAFrameRateRange(minimum: 60, maximum: maxRate, preferred: maxRate)
+      : .default
+  }
+
   fileprivate func tick(_ link: CADisplayLink) {
+    let now = link.timestamp
+    let refresh = link.targetTimestamp - now
     // Never early, or frames in between would have less time to be computed.
-    present(until: link.timestamp)
+    present { pacing.take($0.map { $0.time }, now: now, refresh: refresh) }
+      .map { entry in
+        guard let ready = entry.ready else { return }
+        locked {
+          evenness.add(
+            time: entry.time, ready: ready.at, isNext: ready.isNext, now: now,
+            refresh: refresh)
+        }
+      }
     if locked({ queue.isEmpty }) {
       link.isPaused = true
     }
   }
 
-  private func present(until time: Double) {
-    let isChanged: Bool = locked {
-      let count = queue.prefix { $0.time <= time }.count
-      guard count > 0, !isInvalidated else { return false }
+  private func presentAll() {
+    pacing.reset()
+    present { $0.count }
+  }
+
+  /// Takes as many of the waiting frames as `choose` returns, and shows the
+  /// last of them.
+  @discardableResult
+  private func present(_ choose: ([Entry]) -> Int) -> Entry? {
+    let entry: Entry? = locked {
+      guard !isInvalidated else { return nil }
+      let count = choose(queue)
+      guard count > 0, count <= queue.count else { return nil }
       displayed?.release?()
       for entry in queue[..<(count - 1)] {
         entry.release?()
@@ -378,9 +452,10 @@ final class FrameInterpolator: NSObject {
       if entry.isInterpolated { interpolated += 1 }
       displayed = entry
       queue.removeFirst(count)
-      return true
+      return entry
     }
-    if isChanged { onPresent() }
+    if entry != nil { onPresent() }
+    return entry
   }
 
   // MARK: Life cycle
@@ -404,7 +479,7 @@ final class FrameInterpolator: NSObject {
 
   @objc private func didEnterBackground() {
     locked { isInBackground = true }
-    present(until: .infinity)
+    presentAll()
   }
 
   @objc private func willEnterForeground() {
